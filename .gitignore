@@ -65,6 +65,7 @@ frontend/dist/
 frontend/dist-ssr/
 frontend/.vite/
 frontend/coverage/
+*.tsbuildinfo
 node_modules/
 dist/
 
