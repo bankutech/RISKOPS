@@ -110,7 +110,16 @@ public sealed class AttachmentsController : ControllerBase
         };
 
         _db.Attachments.Add(entity);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            // Prevent orphaned files/blobs when the metadata insert fails.
+            await _storage.DeleteAsync(stored.StoredFileKey, CancellationToken.None);
+            throw;
+        }
 
         await _audit.LogAsync("Attachment.Uploaded", nameof(Attachment), entity.Id.ToString(),
             facilityId: facilityId,

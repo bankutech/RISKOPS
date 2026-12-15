@@ -160,6 +160,21 @@ public sealed class UserDirectoryService : IUserDirectoryService
             .AsNoTracking()
             .AnyAsync(u => u.Id == userId && u.OrganizationId == organizationId && u.IsActive, cancellationToken);
     }
+
+    public async Task<HashSet<Guid>> GetExistingActiveUserIdsAsync(
+        IEnumerable<Guid> userIds,
+        Guid organizationId,
+        CancellationToken cancellationToken = default)
+    {
+        var distinct = userIds.Distinct().ToList();
+        if (distinct.Count == 0) return [];
+        var found = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.OrganizationId == organizationId && u.IsActive && distinct.Contains(u.Id))
+            .Select(u => u.Id)
+            .ToListAsync(cancellationToken);
+        return found.ToHashSet();
+    }
 }
 
 public sealed class AuditService : IAuditService

@@ -113,7 +113,18 @@ public sealed class ActionsController : ControllerBase
                                      a.Status != CorrectiveActionStatus.Cancelled && a.DueDate < now);
         }
 
-        var rows = await query.OrderBy(a => a.DueDate).ToListAsync(cancellationToken);
+        const int maxExportRows = 5000;
+        var rows = await query
+            .OrderBy(a => a.DueDate)
+            .Take(maxExportRows)
+            .Select(a => new
+            {
+                a.ActionCode,
+                FacilityCode = a.Facility.Code,
+                FindingCode = a.RiskFinding.FindingCode,
+                a.Title, a.Priority, a.Status, a.AssignedToUserId, a.DueDate, a.ProgressPercent
+            })
+            .ToListAsync(cancellationToken);
         var users = await _userDirectory.GetUsersByIdsAsync(
             rows.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value), cancellationToken);
 
@@ -124,8 +135,8 @@ public sealed class ActionsController : ControllerBase
             var owner = a.AssignedToUserId.HasValue ? users.GetValueOrDefault(a.AssignedToUserId.Value)?.FullName : "Unassigned";
             sb.AppendLine(string.Join(',',
                 CodeAndConcurrencyHelper.EscapeCsv(a.ActionCode),
-                CodeAndConcurrencyHelper.EscapeCsv(a.Facility.Code),
-                CodeAndConcurrencyHelper.EscapeCsv(a.RiskFinding.FindingCode),
+                CodeAndConcurrencyHelper.EscapeCsv(a.FacilityCode),
+                CodeAndConcurrencyHelper.EscapeCsv(a.FindingCode),
                 CodeAndConcurrencyHelper.EscapeCsv(a.Title),
                 a.Priority, a.Status,
                 CodeAndConcurrencyHelper.EscapeCsv(owner),

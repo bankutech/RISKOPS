@@ -99,7 +99,20 @@ public sealed class RisksController : ControllerBase
         CancellationToken cancellationToken)
     {
         var query = await BuildFilteredQueryAsync(facilityId, null, level, category, status, null, null, search, cancellationToken);
-        var rows = await query.OrderByDescending(r => r.CurrentScore).ToListAsync(cancellationToken);
+        const int maxExportRows = 5000;
+        var rows = await query
+            .OrderByDescending(r => r.CurrentScore)
+            .Take(maxExportRows)
+            .Select(r => new
+            {
+                r.FindingCode,
+                FacilityCode = r.Facility.Code,
+                FacilityName = r.Facility.Name,
+                AssetTag = r.Asset != null ? r.Asset.AssetTag : null,
+                r.Title, r.Category, r.Status,
+                r.CurrentLikelihood, r.CurrentSeverity, r.CurrentScore, r.CurrentLevel, r.IdentifiedAt
+            })
+            .ToListAsync(cancellationToken);
 
         var sb = new StringBuilder();
         sb.AppendLine("FindingCode,FacilityCode,FacilityName,AssetTag,Title,Category,Status,Likelihood,Severity,Score,Level,IdentifiedAtUtc");
@@ -107,9 +120,9 @@ public sealed class RisksController : ControllerBase
         {
             sb.AppendLine(string.Join(',',
                 CodeAndConcurrencyHelper.EscapeCsv(r.FindingCode),
-                CodeAndConcurrencyHelper.EscapeCsv(r.Facility.Code),
-                CodeAndConcurrencyHelper.EscapeCsv(r.Facility.Name),
-                CodeAndConcurrencyHelper.EscapeCsv(r.Asset?.AssetTag),
+                CodeAndConcurrencyHelper.EscapeCsv(r.FacilityCode),
+                CodeAndConcurrencyHelper.EscapeCsv(r.FacilityName),
+                CodeAndConcurrencyHelper.EscapeCsv(r.AssetTag),
                 CodeAndConcurrencyHelper.EscapeCsv(r.Title),
                 r.Category,
                 r.Status,
@@ -121,7 +134,7 @@ public sealed class RisksController : ControllerBase
         }
 
         await _audit.LogAsync("RiskFinding.ExportedCsv", nameof(RiskFinding), "filtered",
-            facilityId: facilityId, metadata: new { count = rows.Count }, cancellationToken: cancellationToken);
+            facilityId: facilityId, metadata: new { count = rows.Count, truncated = rows.Count == maxExportRows }, cancellationToken: cancellationToken);
 
         return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", $"riskops-risk-register-{DateTime.UtcNow:yyyyMMdd}.csv");
     }

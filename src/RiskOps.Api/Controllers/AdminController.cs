@@ -296,7 +296,14 @@ public sealed class AdminController : ControllerBase
         }
 
         _db.RiskScoringConfigs.Add(newConfig);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            throw new ConflictException("Another scoring configuration version was published concurrently. Refresh and retry.", "scoring_config_conflict");
+        }
 
         await _audit.LogAsync("RiskScoringConfig.VersionCreated", nameof(RiskScoringConfig), newConfig.Id.ToString(),
             newValue: new { newConfig.Version, newConfig.LowMax, newConfig.ModerateMax, newConfig.HighMax, newConfig.CriticalMin },

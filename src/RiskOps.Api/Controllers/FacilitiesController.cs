@@ -189,11 +189,14 @@ public sealed class FacilitiesController : ControllerBase
 
         if (request.ManagerUserIds is { Count: > 0 })
         {
-            foreach (var uid in request.ManagerUserIds.Distinct())
-            {
-                if (!await _userDirectory.UserExistsInOrganizationAsync(uid, _currentUser.OrganizationId, cancellationToken))
-                    throw new ValidationDomainException($"Assigned manager '{uid}' was not found in your organization.");
+            var desired = request.ManagerUserIds.Distinct().ToList();
+            var existing = await _userDirectory.GetExistingActiveUserIdsAsync(desired, _currentUser.OrganizationId, cancellationToken);
+            var missing = desired.FirstOrDefault(uid => !existing.Contains(uid));
+            if (missing != Guid.Empty)
+                throw new ValidationDomainException($"Assigned manager '{missing}' was not found in your organization.");
 
+            foreach (var uid in desired)
+            {
                 facility.FacilityManagers.Add(new FacilityManager
                 {
                     OrganizationId = _currentUser.OrganizationId,
@@ -251,11 +254,11 @@ public sealed class FacilitiesController : ControllerBase
         if (request.ManagerUserIds is not null)
         {
             var desired = request.ManagerUserIds.Distinct().ToList();
-            foreach (var uid in desired)
-            {
-                if (!await _userDirectory.UserExistsInOrganizationAsync(uid, _currentUser.OrganizationId, cancellationToken))
-                    throw new ValidationDomainException($"Assigned manager '{uid}' was not found in your organization.");
-            }
+            var existing = await _userDirectory.GetExistingActiveUserIdsAsync(desired, _currentUser.OrganizationId, cancellationToken);
+            var missing = desired.FirstOrDefault(uid => !existing.Contains(uid));
+            if (missing != Guid.Empty)
+                throw new ValidationDomainException($"Assigned manager '{missing}' was not found in your organization.");
+
             _db.FacilityManagers.RemoveRange(facility.FacilityManagers);
             foreach (var uid in desired)
             {

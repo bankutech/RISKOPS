@@ -56,6 +56,7 @@ public interface IUserDirectoryService
     Task<UserSummaryInfo?> GetUserByIdAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<UserSummaryInfo>> ListOrganizationUsersAsync(Guid organizationId, CancellationToken cancellationToken = default);
     Task<bool> UserExistsInOrganizationAsync(Guid userId, Guid organizationId, CancellationToken cancellationToken = default);
+    Task<HashSet<Guid>> GetExistingActiveUserIdsAsync(IEnumerable<Guid> userIds, Guid organizationId, CancellationToken cancellationToken = default);
 }
 
 public interface IAuditService
