@@ -590,6 +590,7 @@ public sealed class ActionsController : ControllerBase
     private async Task<CorrectiveActionDetailDto> LoadDetailAsync(Guid id, CancellationToken ct)
     {
         var a = await _db.CorrectiveActions.AsNoTracking()
+            .AsSplitQuery()
             .Include(x => x.Facility)
             .Include(x => x.RiskFinding)
             .Include(x => x.Comments)

@@ -126,19 +126,34 @@ public sealed class AssetsController : ControllerBase
 
         var inspLinks = await _db.InspectionAssets.AsNoTracking()
             .Where(ia => ia.AssetId == id)
-            .Include(ia => ia.Inspection).ThenInclude(i => i.Facility)
-            .Include(ia => ia.Inspection).ThenInclude(i => i.Items)
-            .Include(ia => ia.Inspection).ThenInclude(i => i.RiskFindings)
             .Select(ia => ia.Inspection)
             .OrderByDescending(i => i.ScheduledDate)
+            .Select(i => new
+            {
+                i.Id, i.InspectionNumber, i.FacilityId,
+                FacilityCode = i.Facility.Code, FacilityName = i.Facility.Name,
+                i.Title, i.Type, i.Status, i.LeadInspectorId, i.ReviewedById,
+                i.ScheduledDate, i.StartedAt, i.SubmittedAt, i.ApprovedAt,
+                ItemCount = i.Items.Count,
+                FailedItemCount = i.Items.Count(ii => ii.Response == InspectionItemResponse.Fail),
+                FindingsCount = i.RiskFindings.Count
+            })
             .ToListAsync(cancellationToken);
 
         var findings = await _db.RiskFindings.AsNoTracking()
-            .Include(r => r.Facility)
-            .Include(r => r.Inspection)
-            .Include(r => r.CorrectiveActions)
             .Where(r => r.AssetId == id)
             .OrderByDescending(r => r.CurrentScore)
+            .Select(r => new
+            {
+                r.Id, r.FindingCode, r.FacilityId,
+                FacilityCode = r.Facility.Code, FacilityName = r.Facility.Name,
+                r.AssetId, r.InspectionId,
+                InspectionNumber = r.Inspection != null ? r.Inspection.InspectionNumber : null,
+                r.Title, r.Category, r.Status,
+                r.CurrentLikelihood, r.CurrentSeverity, r.CurrentScore, r.CurrentLevel,
+                OpenActionsCount = r.CorrectiveActions.Count(a => a.Status != CorrectiveActionStatus.Completed && a.Status != CorrectiveActionStatus.Cancelled),
+                r.IdentifiedAt, r.LastAssessedAt
+            })
             .ToListAsync(cancellationToken);
 
         var userIds = maintenance.Select(m => m.PerformedByUserId)
@@ -152,19 +167,18 @@ public sealed class AssetsController : ControllerBase
             m.PerformedAt, m.MaintenanceType, m.Summary, m.Outcome, m.NextDueAt, m.WorkOrderReference, m.CreatedAt)).ToList();
 
         var inspectionDtos = inspLinks.Select(i => new InspectionSummaryDto(
-            i.Id, i.InspectionNumber, i.FacilityId, i.Facility.Code, i.Facility.Name,
+            i.Id, i.InspectionNumber, i.FacilityId, i.FacilityCode, i.FacilityName,
             i.Title, i.Type, i.Status, i.LeadInspectorId,
             users.GetValueOrDefault(i.LeadInspectorId)?.FullName ?? "Unknown",
             i.ReviewedById, i.ReviewedById.HasValue ? users.GetValueOrDefault(i.ReviewedById.Value)?.FullName : null,
             i.ScheduledDate, i.StartedAt, i.SubmittedAt, i.ApprovedAt,
-            1, i.Items.Count, i.Items.Count(ii => ii.Response == InspectionItemResponse.Fail), i.RiskFindings.Count)).ToList();
+            1, i.ItemCount, i.FailedItemCount, i.FindingsCount)).ToList();
 
         var findingDtos = findings.Select(r => new RiskFindingSummaryDto(
-            r.Id, r.FindingCode, r.FacilityId, r.Facility.Code, r.Facility.Name,
-            r.AssetId, asset.AssetTag, asset.Name, r.InspectionId, r.Inspection?.InspectionNumber,
+            r.Id, r.FindingCode, r.FacilityId, r.FacilityCode, r.FacilityName,
+            r.AssetId, asset.AssetTag, asset.Name, r.InspectionId, r.InspectionNumber,
             r.Title, r.Category, r.Status, r.CurrentLikelihood, r.CurrentSeverity, r.CurrentScore, r.CurrentLevel,
-            r.CorrectiveActions.Count(a => a.Status != CorrectiveActionStatus.Completed && a.Status != CorrectiveActionStatus.Cancelled),
-            r.IdentifiedAt, r.LastAssessedAt)).ToList();
+            r.OpenActionsCount, r.IdentifiedAt, r.LastAssessedAt)).ToList();
 
         return Ok(new AssetDetailDto(
             MapAssetDto(asset, findings.Count(r => r.Status is RiskFindingStatus.Open or RiskFindingStatus.InRemediation)),

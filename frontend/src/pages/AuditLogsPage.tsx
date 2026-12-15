@@ -5,18 +5,21 @@ import { apiRequest, buildQuery } from '../api/client';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination } from '../components/UiPrimitives';
 import type { AuditLogDto, PagedResult } from '../types/api';
 import { formatDateTime } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
 
 export function AuditLogsPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [entityType, setEntityType] = useState('');
   const [selected, setSelected] = useState<AuditLogDto | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['audit-logs', page, search, entityType],
-    queryFn: () =>
+    queryKey: ['audit-logs', page, debouncedSearch, entityType],
+    queryFn: ({ signal }) =>
       apiRequest<PagedResult<AuditLogDto>>(
-        `/api/v1/audit-logs${buildQuery({ page, pageSize: 20, search, entityType })}`,
+        `/api/v1/audit-logs${buildQuery({ page, pageSize: 20, search: debouncedSearch, entityType })}`,
+        { signal },
       ),
   });
 

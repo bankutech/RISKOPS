@@ -86,6 +86,7 @@ public sealed class RiskOpsDbContext
             e.Property(t => t.RevocationReason).HasMaxLength(200);
             e.HasIndex(t => t.TokenHash).IsUnique();
             e.HasIndex(t => new { t.UserId, t.ExpiresAt });
+            e.HasIndex(t => new { t.ExpiresAt, t.RevokedAt });
             e.HasOne<ApplicationUser>()
                 .WithMany()
                 .HasForeignKey(t => t.UserId)
@@ -326,6 +327,7 @@ public sealed class RiskOpsDbContext
             e.HasIndex(a => new { a.OrganizationId, a.FacilityId, a.Status, a.DueDate });
             e.HasIndex(a => new { a.OrganizationId, a.AssignedToUserId, a.Status });
             e.HasIndex(a => new { a.OrganizationId, a.IsOverdue, a.EscalationLevel });
+            e.HasIndex(a => new { a.Status, a.DueDate, a.IsOverdue });
             e.HasQueryFilter(a => a.OrganizationId == CurrentOrgId);
 
             e.HasOne(a => a.Facility)

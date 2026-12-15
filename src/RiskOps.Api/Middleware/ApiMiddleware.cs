@@ -80,7 +80,9 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 "One or more validation errors occurred.",
                 "validation_error",
                 fv.Errors.GroupBy(e => e.PropertyName)
-                    .ToDictionary(g => char.ToLowerInvariant(g.Key[0]) + g.Key[1..], g => g.Select(e => e.ErrorMessage).Distinct().ToArray())),
+                    .ToDictionary(
+                        g => string.IsNullOrEmpty(g.Key) ? "request" : char.ToLowerInvariant(g.Key[0]) + g.Key[1..],
+                        g => g.Select(e => e.ErrorMessage).Distinct().ToArray())),
 
             ValidationDomainException vd => (
                 StatusCodes.Status400BadRequest,

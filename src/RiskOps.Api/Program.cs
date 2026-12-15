@@ -95,21 +95,37 @@ builder.Services.AddCors(options =>
     });
 });
 
-// Rate limiting on auth and file uploads
+// Per-client partitioned rate limiting on auth (by IP) and file uploads (by authenticated user or IP)
+// so one abusive client cannot exhaust the global bucket and lock out other users.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddFixedWindowLimiter("auth", opt =>
+    var authLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 20);
+    var uploadLimit = builder.Configuration.GetValue("RateLimiting:UploadPermitPerMinute", 30);
+
+    options.AddPolicy("auth", httpContext =>
     {
-        opt.Window = TimeSpan.FromMinutes(1);
-        opt.PermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 20);
-        opt.QueueLimit = 0;
+        var ipKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter($"auth:{ipKey}", _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = authLimit,
+            QueueLimit = 0
+        });
     });
-    options.AddFixedWindowLimiter("uploads", opt =>
+
+    options.AddPolicy("uploads", httpContext =>
     {
-        opt.Window = TimeSpan.FromMinutes(1);
-        opt.PermitLimit = 30;
-        opt.QueueLimit = 0;
+        var subject = httpContext.User.FindFirst("sub")?.Value
+                      ?? httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                      ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                      ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter($"uploads:{subject}", _ => new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = uploadLimit,
+            QueueLimit = 0
+        });
     });
 });
 

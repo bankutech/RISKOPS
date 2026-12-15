@@ -572,6 +572,8 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("OrganizationId", "IsOverdue", "EscalationLevel");
 
+                    b.HasIndex("Status", "DueDate", "IsOverdue");
+
                     b.HasIndex("OrganizationId", "FacilityId", "Status", "DueDate");
 
                     b.ToTable("CorrectiveActions", null, t =>
@@ -947,6 +949,8 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TokenHash")
                         .IsUnique();
+
+                    b.HasIndex("ExpiresAt", "RevokedAt");
 
                     b.HasIndex("UserId", "ExpiresAt");
 

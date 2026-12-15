@@ -8,6 +8,7 @@ import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
 import type { FacilityOptionDto, InspectionDetailDto, InspectionStatus, InspectionSummaryDto, InspectionType, PagedResult } from '../types/api';
 import { formatDate, formatEnum, inspectionBadgeClass } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
 
 const TYPES: InspectionType[] = ['Scheduled', 'AdHoc', 'FollowUp', 'Impairment', 'NaturalHazardReadiness'];
 const STATUSES: InspectionStatus[] = ['Draft', 'InProgress', 'Submitted', 'UnderReview', 'Approved'];
@@ -21,6 +22,7 @@ export function InspectionsPage() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState('');
   const [status, setStatus] = useState('');
   const [sortBy, setSortBy] = useState('scheduled');
@@ -43,10 +45,11 @@ export function InspectionsPage() {
   });
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['inspections', page, search, facilityId, status, sortBy, sortDir],
-    queryFn: () =>
+    queryKey: ['inspections', page, debouncedSearch, facilityId, status, sortBy, sortDir],
+    queryFn: ({ signal }) =>
       apiRequest<PagedResult<InspectionSummaryDto>>(
-        `/api/v1/inspections${buildQuery({ page, pageSize: 15, search, facilityId, status, sortBy, sortDir })}`,
+        `/api/v1/inspections${buildQuery({ page, pageSize: 15, search: debouncedSearch, facilityId, status, sortBy, sortDir })}`,
+        { signal },
       ),
   });
 

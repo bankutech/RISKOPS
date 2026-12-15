@@ -8,6 +8,7 @@ import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
 import type { FacilityDto, FacilityStatus, FacilityType, PagedResult } from '../types/api';
 import { formatEnum } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
 
 const FACILITY_TYPES: FacilityType[] = ['Manufacturing', 'Warehouse', 'ColdChain', 'ChemicalStorage', 'DataCenter', 'Utilities', 'OfficeCommercial', 'LogisticsHub'];
 const FACILITY_STATUSES: FacilityStatus[] = ['Active', 'Commissioning', 'UnderMaintenance', 'Inactive'];
@@ -20,6 +21,7 @@ export function FacilitiesPage() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [sortBy, setSortBy] = useState('code');
@@ -44,10 +46,11 @@ export function FacilitiesPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['facilities', page, search, typeFilter, statusFilter, sortBy, sortDir],
-    queryFn: () =>
+    queryKey: ['facilities', page, debouncedSearch, typeFilter, statusFilter, sortBy, sortDir],
+    queryFn: ({ signal }) =>
       apiRequest<PagedResult<FacilityDto>>(
-        `/api/v1/facilities${buildQuery({ page, pageSize: 12, search, type: typeFilter, status: statusFilter, sortBy, sortDir })}`,
+        `/api/v1/facilities${buildQuery({ page, pageSize: 12, search: debouncedSearch, type: typeFilter, status: statusFilter, sortBy, sortDir })}`,
+        { signal },
       ),
   });
 

@@ -236,23 +236,27 @@ export function AttachmentPanel({ entityType, entityId, canUpload }: AttachmentP
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
       const data = await apiRequest<AttachmentDto[]>(
         `/api/v1/attachments${buildQuery({ entityType, entityId })}`,
+        { signal },
       );
-      setItems(data);
+      if (!signal?.aborted) setItems(data);
     } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       setError(err instanceof Error ? err.message : 'Failed to load attachments.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityType, entityId]);
 

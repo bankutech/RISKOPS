@@ -48,12 +48,7 @@ public sealed class InspectionsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
-        var query = _db.Inspections.AsNoTracking()
-            .Include(i => i.Facility)
-            .Include(i => i.InspectionAssets)
-            .Include(i => i.Items)
-            .Include(i => i.RiskFindings)
-            .AsQueryable();
+        var query = _db.Inspections.AsNoTracking().AsQueryable();
 
         if (facilityId.HasValue)
         {
@@ -90,9 +85,31 @@ public sealed class InspectionsController : ControllerBase
         };
 
         var total = await query.CountAsync(cancellationToken);
+        // Server-side projection computes counts in SQL instead of hydrating full child collections (avoids Cartesian blowup).
         var rows = await query
             .Skip((pageQuery.Page - 1) * pageQuery.PageSize)
             .Take(pageQuery.PageSize)
+            .Select(i => new
+            {
+                i.Id,
+                i.InspectionNumber,
+                i.FacilityId,
+                FacilityCode = i.Facility.Code,
+                FacilityName = i.Facility.Name,
+                i.Title,
+                i.Type,
+                i.Status,
+                i.LeadInspectorId,
+                i.ReviewedById,
+                i.ScheduledDate,
+                i.StartedAt,
+                i.SubmittedAt,
+                i.ApprovedAt,
+                AssetCount = i.InspectionAssets.Count,
+                ItemCount = i.Items.Count,
+                FailedItemCount = i.Items.Count(ii => ii.Response == InspectionItemResponse.Fail),
+                FindingsCount = i.RiskFindings.Count
+            })
             .ToListAsync(cancellationToken);
 
         var userIds = rows.Select(i => i.LeadInspectorId)
@@ -100,14 +117,12 @@ public sealed class InspectionsController : ControllerBase
         var users = await _userDirectory.GetUsersByIdsAsync(userIds, cancellationToken);
 
         var items = rows.Select(i => new InspectionSummaryDto(
-            i.Id, i.InspectionNumber, i.FacilityId, i.Facility.Code, i.Facility.Name,
+            i.Id, i.InspectionNumber, i.FacilityId, i.FacilityCode, i.FacilityName,
             i.Title, i.Type, i.Status, i.LeadInspectorId,
             users.GetValueOrDefault(i.LeadInspectorId)?.FullName ?? "Unknown",
             i.ReviewedById, i.ReviewedById.HasValue ? users.GetValueOrDefault(i.ReviewedById.Value)?.FullName : null,
             i.ScheduledDate, i.StartedAt, i.SubmittedAt, i.ApprovedAt,
-            i.InspectionAssets.Count, i.Items.Count,
-            i.Items.Count(ii => ii.Response == InspectionItemResponse.Fail),
-            i.RiskFindings.Count)).ToList();
+            i.AssetCount, i.ItemCount, i.FailedItemCount, i.FindingsCount)).ToList();
 
         return Ok(new PagedResult<InspectionSummaryDto>(items, pageQuery.Page, pageQuery.PageSize, total));
     }
@@ -498,6 +513,7 @@ public sealed class InspectionsController : ControllerBase
     private async Task<InspectionDetailDto> LoadDetailAsync(Guid id, CancellationToken ct)
     {
         var inspection = await _db.Inspections.AsNoTracking()
+            .AsSplitQuery()
             .Include(i => i.Facility)
             .Include(i => i.InspectionAssets).ThenInclude(ia => ia.Asset)
             .Include(i => i.Items).ThenInclude(ii => ii.Asset)

@@ -59,4 +59,15 @@ public sealed class FileAndCsvSecurityTests
     {
         Assert.Equal(expected, CodeAndConcurrencyHelper.EscapeCsv(input));
     }
+
+    [Theory]
+    [InlineData("FAC", null, "FAC-0001")]
+    [InlineData("FAC", "FAC-0005", "FAC-0006")]
+    [InlineData("RSK-2026", "RSK-2026-0099", "RSK-2026-0100")]
+    [InlineData("AST", "AST-9999", "AST-10000")]
+    [InlineData("AST", "BAD-FORMAT", "AST-0001")]
+    public void NextFormattedCode_IncrementsIndexedLatestCode(string prefix, string? latest, string expected)
+    {
+        Assert.Equal(expected, CodeAndConcurrencyHelper.NextFormattedCode(prefix, latest));
+    }
 }

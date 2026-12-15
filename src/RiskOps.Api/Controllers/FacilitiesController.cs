@@ -304,7 +304,16 @@ public sealed class FacilitiesController : ControllerBase
         }
 
         _db.Facilities.Remove(facility);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            throw new ConflictException(
+                "Cannot delete a facility because dependent records were concurrently linked. Set its status to Inactive instead.",
+                "facility_has_dependencies");
+        }
 
         await _audit.LogAsync("Facility.Deleted", nameof(Facility), id.ToString(),
             previousValue: new { facility.Code, facility.Name }, cancellationToken: cancellationToken);
@@ -329,35 +338,50 @@ public sealed class FacilitiesController : ControllerBase
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
 
-        var findings = await _db.RiskFindings.AsNoTracking()
-            .Where(r => facIds.Contains(r.FacilityId) && r.Status != RiskFindingStatus.Closed)
-            .Select(r => new { r.FacilityId, r.Status, r.CurrentLevel })
-            .ToListAsync(ct);
+        var openFindingCounts = await _db.RiskFindings.AsNoTracking()
+            .Where(r => facIds.Contains(r.FacilityId) &&
+                        (r.Status == RiskFindingStatus.Open || r.Status == RiskFindingStatus.InRemediation))
+            .GroupBy(r => r.FacilityId)
+            .Select(g => new
+            {
+                g.Key,
+                OpenCount = g.Count(),
+                CriticalCount = g.Count(r => r.CurrentLevel == RiskLevel.Critical)
+            })
+            .ToDictionaryAsync(x => x.Key, ct);
 
-        var actions = await _db.CorrectiveActions.AsNoTracking()
-            .Where(a => facIds.Contains(a.FacilityId) && a.Status != CorrectiveActionStatus.Completed && a.Status != CorrectiveActionStatus.Cancelled)
-            .Select(a => new { a.FacilityId, a.Status, a.DueDate })
-            .ToListAsync(ct);
+        var overdueActionCounts = await _db.CorrectiveActions.AsNoTracking()
+            .Where(a => facIds.Contains(a.FacilityId) &&
+                        a.Status != CorrectiveActionStatus.Completed &&
+                        a.Status != CorrectiveActionStatus.Cancelled &&
+                        a.DueDate < now)
+            .GroupBy(a => a.FacilityId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
 
         var mgrUserIds = facilities.SelectMany(f => f.FacilityManagers).Select(fm => fm.UserId).Distinct();
         var userMap = await _userDirectory.GetUsersByIdsAsync(mgrUserIds, ct);
 
-        return facilities.Select(f => new FacilityDto(
-            f.Id, f.Code, f.Name, f.Type, f.Status,
-            f.AddressLine, f.City, f.StateProvince, f.Country, f.PostalCode,
-            f.FloorAreaSqMeters, f.YearBuilt, f.OccupantCount, f.PrimaryOperations, f.Notes,
-            assetCounts.GetValueOrDefault(f.Id),
-            findings.Count(r => r.FacilityId == f.Id && r.Status is RiskFindingStatus.Open or RiskFindingStatus.InRemediation),
-            findings.Count(r => r.FacilityId == f.Id && r.CurrentLevel == RiskLevel.Critical && r.Status is RiskFindingStatus.Open or RiskFindingStatus.InRemediation),
-            actions.Count(a => a.FacilityId == f.Id && CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now)),
-            inspectionCounts.GetValueOrDefault(f.Id),
-            f.FacilityManagers.Select(fm =>
-            {
-                var u = userMap.GetValueOrDefault(fm.UserId);
-                return new FacilityManagerSummaryDto(fm.UserId, u?.FullName ?? "Unknown", u?.Email ?? string.Empty, fm.AssignedAt);
-            }).OrderBy(m => m.FullName).ToList(),
-            CodeAndConcurrencyHelper.EncodeRowVersion(f.RowVersion),
-            f.CreatedAt,
-            f.UpdatedAt)).ToList();
+        return facilities.Select(f =>
+        {
+            var fc = openFindingCounts.GetValueOrDefault(f.Id);
+            return new FacilityDto(
+                f.Id, f.Code, f.Name, f.Type, f.Status,
+                f.AddressLine, f.City, f.StateProvince, f.Country, f.PostalCode,
+                f.FloorAreaSqMeters, f.YearBuilt, f.OccupantCount, f.PrimaryOperations, f.Notes,
+                assetCounts.GetValueOrDefault(f.Id),
+                fc?.OpenCount ?? 0,
+                fc?.CriticalCount ?? 0,
+                overdueActionCounts.GetValueOrDefault(f.Id),
+                inspectionCounts.GetValueOrDefault(f.Id),
+                f.FacilityManagers.Select(fm =>
+                {
+                    var u = userMap.GetValueOrDefault(fm.UserId);
+                    return new FacilityManagerSummaryDto(fm.UserId, u?.FullName ?? "Unknown", u?.Email ?? string.Empty, fm.AssignedAt);
+                }).OrderBy(m => m.FullName).ToList(),
+                CodeAndConcurrencyHelper.EncodeRowVersion(f.RowVersion),
+                f.CreatedAt,
+                f.UpdatedAt);
+        }).ToList();
     }
 }

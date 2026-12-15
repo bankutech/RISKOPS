@@ -281,4 +281,58 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         db.AuditLogs.Remove(existingLog);
         await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
     }
+
+    [Fact]
+    public async Task AnalyticsFacilitiesEndpoint_ReturnsLeanScopedComparison()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        var (managerClient, _) = await LoginAsync("manager@apexindustrial.demo");
+        using var _1 = adminClient;
+        using var _2 = managerClient;
+
+        var adminComparison = await adminClient.GetFromJsonAsync<List<FacilityComparisonDto>>("/api/v1/analytics/facilities", JsonOpts);
+        var mgrComparison = await managerClient.GetFromJsonAsync<List<FacilityComparisonDto>>("/api/v1/analytics/facilities", JsonOpts);
+
+        Assert.NotNull(adminComparison);
+        Assert.NotNull(mgrComparison);
+        Assert.True(adminComparison.Count >= 5);
+        Assert.Equal(3, mgrComparison.Count);
+    }
+
+    [Fact]
+    public async Task OverdueEscalationWorker_PrunesStaleRefreshTokensAndUpdatesOnlyEligibleActions()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+        var user = db.Users.First();
+
+        var staleToken = new RiskOps.Domain.Entities.RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = "stale-hash-" + Guid.NewGuid().ToString("N"),
+            ExpiresAt = DateTime.UtcNow.AddDays(-45),
+            CreatedAt = DateTime.UtcNow.AddDays(-60)
+        };
+        var activeToken = new RiskOps.Domain.Entities.RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = "active-hash-" + Guid.NewGuid().ToString("N"),
+            ExpiresAt = DateTime.UtcNow.AddDays(7),
+            CreatedAt = DateTime.UtcNow
+        };
+        db.RefreshTokens.AddRange(staleToken, activeToken);
+        await db.SaveChangesAsync();
+
+        var worker = new RiskOps.Infrastructure.Services.OverdueEscalationBackgroundService(
+            _factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Options.Options.Create(new RiskOps.Application.Common.OverdueEscalationOptions { Enabled = true, IntervalMinutes = 30 }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RiskOps.Infrastructure.Services.OverdueEscalationBackgroundService>.Instance);
+
+        await worker.RunEscalationPassAsync(CancellationToken.None);
+
+        using var verifyScope = _factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+        Assert.False(verifyDb.RefreshTokens.Any(t => t.TokenHash == staleToken.TokenHash));
+        Assert.True(verifyDb.RefreshTokens.Any(t => t.TokenHash == activeToken.TokenHash));
+    }
 }

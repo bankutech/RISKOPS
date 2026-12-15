@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { apiRequest } from '../api/client';
@@ -263,9 +263,9 @@ function ScoringConfigTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'su
     criticalSlaDays: 7,
     notes: '',
   });
-  const [initialized, setInitialized] = useState(false);
 
-  if (active && !initialized) {
+  useEffect(() => {
+    if (!active) return;
     setForm({
       lowMax: active.lowMax,
       moderateMax: active.moderateMax,
@@ -276,8 +276,7 @@ function ScoringConfigTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'su
       criticalSlaDays: active.criticalSlaDays,
       notes: '',
     });
-    setInitialized(true);
-  }
+  }, [active?.id]);
 
   const updateCfg = useMutation({
     mutationFn: () =>
@@ -359,9 +358,9 @@ function OrganizationTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'suc
   });
 
   const [form, setForm] = useState({ name: '', industry: '', headquartersLocation: '', contactEmail: '', description: '' });
-  const [initialized, setInitialized] = useState(false);
 
-  if (data && !initialized) {
+  useEffect(() => {
+    if (!data) return;
     setForm({
       name: data.name,
       industry: data.industry,
@@ -369,8 +368,7 @@ function OrganizationTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'suc
       contactEmail: data.contactEmail ?? '',
       description: data.description ?? '',
     });
-    setInitialized(true);
-  }
+  }, [data]);
 
   const updateOrg = useMutation({
     mutationFn: () =>

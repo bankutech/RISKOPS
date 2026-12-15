@@ -286,9 +286,12 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
         var now = DateTime.UtcNow;
 
+        // Filter at the SQL level so healthy on-time actions are never loaded into memory.
         var candidates = await db.CorrectiveActions
             .IgnoreQueryFilters()
-            .Where(a => a.Status != CorrectiveActionStatus.Completed && a.Status != CorrectiveActionStatus.Cancelled)
+            .Where(a => a.Status != CorrectiveActionStatus.Completed &&
+                        a.Status != CorrectiveActionStatus.Cancelled &&
+                        (a.DueDate < now || a.IsOverdue))
             .ToListAsync(cancellationToken);
 
         var updated = 0;
@@ -329,6 +332,16 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         {
             await db.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("Overdue escalation pass updated {Count} corrective actions.", updated);
+        }
+
+        // Bound RefreshTokens table growth by purging tokens expired/revoked more than 30 days ago.
+        var tokenCutoff = now.AddDays(-30);
+        var pruned = await db.RefreshTokens
+            .Where(t => t.ExpiresAt < tokenCutoff || (t.RevokedAt != null && t.RevokedAt < tokenCutoff))
+            .ExecuteDeleteAsync(cancellationToken);
+        if (pruned > 0)
+        {
+            _logger.LogInformation("Pruned {Count} expired/revoked refresh tokens.", pruned);
         }
 
         return updated;

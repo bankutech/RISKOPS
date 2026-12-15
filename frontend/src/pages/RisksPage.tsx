@@ -8,6 +8,7 @@ import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
 import type { AssetDto, FacilityOptionDto, PagedResult, RiskCategory, RiskFindingDetailDto, RiskFindingStatus, RiskFindingSummaryDto, RiskLevel } from '../types/api';
 import { findingBadgeClass, formatDate, formatEnum, riskBadgeClass } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
 
 const LEVELS: RiskLevel[] = ['Critical', 'High', 'Moderate', 'Low'];
 const CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
@@ -23,6 +24,7 @@ export function RisksPage() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
   const [level, setLevel] = useState(searchParams.get('level') ?? '');
   const [category, setCategory] = useState('');
@@ -59,10 +61,11 @@ export function RisksPage() {
   });
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['risks', page, search, facilityId, level, category, status, likelihood, severity, sortBy, sortDir],
-    queryFn: () =>
+    queryKey: ['risks', page, debouncedSearch, facilityId, level, category, status, likelihood, severity, sortBy, sortDir],
+    queryFn: ({ signal }) =>
       apiRequest<PagedResult<RiskFindingSummaryDto>>(
-        `/api/v1/risks${buildQuery({ page, pageSize: 15, search, facilityId, level, category, status, likelihood, severity, sortBy, sortDir })}`,
+        `/api/v1/risks${buildQuery({ page, pageSize: 15, search: debouncedSearch, facilityId, level, category, status, likelihood, severity, sortBy, sortDir })}`,
+        { signal },
       ),
   });
 

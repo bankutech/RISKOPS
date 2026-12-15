@@ -72,13 +72,21 @@ public sealed class RisksController : ControllerBase
         };
 
         var total = await query.CountAsync(cancellationToken);
+        // Server-side SQL projection computes OpenActionsCount without hydrating CorrectiveActions rows.
         var rows = await query
             .Skip((pageQuery.Page - 1) * pageQuery.PageSize)
             .Take(pageQuery.PageSize)
+            .Select(r => new RiskFindingSummaryDto(
+                r.Id, r.FindingCode, r.FacilityId, r.Facility.Code, r.Facility.Name,
+                r.AssetId, r.Asset != null ? r.Asset.AssetTag : null, r.Asset != null ? r.Asset.Name : null,
+                r.InspectionId, r.Inspection != null ? r.Inspection.InspectionNumber : null,
+                r.Title, r.Category, r.Status,
+                r.CurrentLikelihood, r.CurrentSeverity, r.CurrentScore, r.CurrentLevel,
+                r.CorrectiveActions.Count(a => a.Status != CorrectiveActionStatus.Completed && a.Status != CorrectiveActionStatus.Cancelled),
+                r.IdentifiedAt, r.LastAssessedAt))
             .ToListAsync(cancellationToken);
 
-        var items = rows.Select(MapSummary).ToList();
-        return Ok(new PagedResult<RiskFindingSummaryDto>(items, pageQuery.Page, pageQuery.PageSize, total));
+        return Ok(new PagedResult<RiskFindingSummaryDto>(rows, pageQuery.Page, pageQuery.PageSize, total));
     }
 
     [HttpGet("export/csv")]
@@ -380,6 +388,7 @@ public sealed class RisksController : ControllerBase
     private async Task<RiskFindingDetailDto> LoadDetailAsync(Guid id, CancellationToken ct)
     {
         var r = await _db.RiskFindings.AsNoTracking()
+            .AsSplitQuery()
             .Include(x => x.Facility)
             .Include(x => x.Asset)
             .Include(x => x.Inspection)
@@ -427,13 +436,4 @@ public sealed class RisksController : ControllerBase
             CodeAndConcurrencyHelper.EncodeRowVersion(r.RowVersion),
             r.CreatedAt, r.UpdatedAt);
     }
-
-    private static RiskFindingSummaryDto MapSummary(RiskFinding r) => new(
-        r.Id, r.FindingCode, r.FacilityId, r.Facility.Code, r.Facility.Name,
-        r.AssetId, r.Asset?.AssetTag, r.Asset?.Name,
-        r.InspectionId, r.Inspection?.InspectionNumber,
-        r.Title, r.Category, r.Status,
-        r.CurrentLikelihood, r.CurrentSeverity, r.CurrentScore, r.CurrentLevel,
-        r.CorrectiveActions.Count(a => a.Status != CorrectiveActionStatus.Completed && a.Status != CorrectiveActionStatus.Cancelled),
-        r.IdentifiedAt, r.LastAssessedAt);
 }

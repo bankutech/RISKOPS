@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './auth/AuthContext';
@@ -8,21 +8,23 @@ import { AppShell } from './components/AppShell';
 import { LoadingState } from './components/UiPrimitives';
 import type { RoleName } from './types/api';
 import { LoginPage } from './pages/LoginPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { FacilitiesPage } from './pages/FacilitiesPage';
-import { FacilityDetailPage } from './pages/FacilityDetailPage';
-import { AssetsPage } from './pages/AssetsPage';
-import { AssetDetailPage } from './pages/AssetDetailPage';
-import { InspectionsPage } from './pages/InspectionsPage';
-import { InspectionDetailPage } from './pages/InspectionDetailPage';
-import { RisksPage } from './pages/RisksPage';
-import { RiskDetailPage } from './pages/RiskDetailPage';
-import { ActionsPage } from './pages/ActionsPage';
-import { ActionDetailPage } from './pages/ActionDetailPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { AuditLogsPage } from './pages/AuditLogsPage';
-import { AdministrationPage } from './pages/AdministrationPage';
+
+// Route-level code splitting keeps Recharts (~407 kB) and secondary pages off the initial bundle.
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const FacilitiesPage = lazy(() => import('./pages/FacilitiesPage').then((m) => ({ default: m.FacilitiesPage })));
+const FacilityDetailPage = lazy(() => import('./pages/FacilityDetailPage').then((m) => ({ default: m.FacilityDetailPage })));
+const AssetsPage = lazy(() => import('./pages/AssetsPage').then((m) => ({ default: m.AssetsPage })));
+const AssetDetailPage = lazy(() => import('./pages/AssetDetailPage').then((m) => ({ default: m.AssetDetailPage })));
+const InspectionsPage = lazy(() => import('./pages/InspectionsPage').then((m) => ({ default: m.InspectionsPage })));
+const InspectionDetailPage = lazy(() => import('./pages/InspectionDetailPage').then((m) => ({ default: m.InspectionDetailPage })));
+const RisksPage = lazy(() => import('./pages/RisksPage').then((m) => ({ default: m.RisksPage })));
+const RiskDetailPage = lazy(() => import('./pages/RiskDetailPage').then((m) => ({ default: m.RiskDetailPage })));
+const ActionsPage = lazy(() => import('./pages/ActionsPage').then((m) => ({ default: m.ActionsPage })));
+const ActionDetailPage = lazy(() => import('./pages/ActionDetailPage').then((m) => ({ default: m.ActionDetailPage })));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })));
+const AdministrationPage = lazy(() => import('./pages/AdministrationPage').then((m) => ({ default: m.AdministrationPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,7 +49,11 @@ function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: Role
       </AppShell>
     );
   }
-  return <AppShell>{children}</AppShell>;
+  return (
+    <AppShell>
+      <Suspense fallback={<LoadingState message="Loading module..." />}>{children}</Suspense>
+    </AppShell>
+  );
 }
 
 function PublicLoginRoute() {

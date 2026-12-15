@@ -8,6 +8,8 @@ import { AuthProvider } from '../auth/AuthContext';
 import { ToastProvider } from '../components/ToastContext';
 import { LoginPage } from '../pages/LoginPage';
 import { formatBytes, formatEnum } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
+import { act, renderHook } from '@testing-library/react';
 import type { MatrixCellDto } from '../types/api';
 
 function mockFetchOnce(status: number, body: unknown) {
@@ -156,5 +158,29 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     expect(formatEnum('ElectricalInfrastructure')).toBe('Electrical Infrastructure');
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(2048)).toBe('2.0 KB');
+  });
+
+  it('debounces rapid search input updates before triggering API queries', () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook(({ q }) => useDebouncedValue(q, 250), {
+      initialProps: { q: '' },
+    });
+
+    rerender({ q: 'p' });
+    rerender({ q: 'pu' });
+    rerender({ q: 'pun' });
+    rerender({ q: 'pune' });
+
+    expect(result.current).toBe('');
+    act(() => {
+      vi.advanceTimersByTime(249);
+    });
+    expect(result.current).toBe('');
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(result.current).toBe('pune');
+    vi.useRealTimers();
   });
 });

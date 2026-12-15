@@ -20,6 +20,9 @@ public sealed class QuestPdfReportService : IReportService
     private const string SurfaceLight = "#f8fafc";
     private const string AccentBlue = "#1d4ed8";
 
+    // Limits concurrent native Skia PDF rendering to protect memory on small App Service tiers (e.g. B1).
+    private static readonly SemaphoreSlim PdfRenderGate = new(3, 3);
+
     private readonly RiskOpsDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IFacilityAccessService _facilityAccess;
@@ -79,6 +82,17 @@ public sealed class QuestPdfReportService : IReportService
         var findings = await findingsQuery
             .OrderByDescending(r => r.CurrentScore)
             .ThenBy(r => r.FindingCode)
+            .Select(r => new
+            {
+                r.FindingCode,
+                r.FacilityId,
+                FacilityCode = r.Facility.Code,
+                AssetTag = r.Asset != null ? r.Asset.AssetTag : null,
+                r.Title,
+                r.CurrentScore,
+                r.CurrentLevel,
+                r.Status
+            })
             .ToListAsync(cancellationToken);
 
         var actions = await _db.CorrectiveActions
@@ -86,6 +100,7 @@ public sealed class QuestPdfReportService : IReportService
             .Where(a => facilityIds.Contains(a.FacilityId) &&
                         a.Status != CorrectiveActionStatus.Completed &&
                         a.Status != CorrectiveActionStatus.Cancelled)
+            .Select(a => new { a.Status, a.DueDate })
             .ToListAsync(cancellationToken);
 
         var now = DateTime.UtcNow;
@@ -94,7 +109,7 @@ public sealed class QuestPdfReportService : IReportService
             ? $"Facility Scope: {facilities[0].Code} — {facilities[0].Name}"
             : $"Portfolio Scope: {facilities.Count} Authorized Facility(ies)";
 
-        return BuildDocument(
+        return await BuildDocumentAsync(
             org.Name,
             org.IsDemoData,
             "Facility Risk Engineering Report",
@@ -185,7 +200,7 @@ public sealed class QuestPdfReportService : IReportService
                         foreach (var r in findings.Take(100))
                         {
                             BodyCell(table, r.FindingCode);
-                            BodyCell(table, r.Asset is null ? r.Facility.Code : $"{r.Facility.Code} / {r.Asset.AssetTag}");
+                            BodyCell(table, r.AssetTag is null ? r.FacilityCode : $"{r.FacilityCode} / {r.AssetTag}");
                             BodyCell(table, r.Title);
                             BodyCell(table, $"{r.CurrentScore}/25", true);
                             table.Cell().BorderBottom(0.5f).BorderColor(BorderGray).Padding(4)
@@ -197,7 +212,7 @@ public sealed class QuestPdfReportService : IReportService
 
                 content.Item().PaddingTop(12).Border(0.5f).BorderColor(BorderGray).Background(SurfaceLight).Padding(8)
                     .Text(RiskScoringEngine.Disclaimer).FontSize(7.5f).FontColor(SlateMuted).Italic();
-            });
+            }, cancellationToken);
     }
 
     public async Task<byte[]> GenerateInspectionReportPdfAsync(
@@ -208,6 +223,7 @@ public sealed class QuestPdfReportService : IReportService
 
         var inspection = await _db.Inspections
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(i => i.Facility)
             .Include(i => i.InspectionAssets).ThenInclude(ia => ia.Asset)
             .Include(i => i.Items).ThenInclude(ii => ii.Asset)
@@ -228,7 +244,7 @@ public sealed class QuestPdfReportService : IReportService
 
         var items = inspection.Items.OrderBy(i => i.SortOrder).ToList();
 
-        return BuildDocument(
+        return await BuildDocumentAsync(
             org.Name,
             org.IsDemoData,
             $"Inspection Report — {inspection.InspectionNumber}",
@@ -336,7 +352,7 @@ public sealed class QuestPdfReportService : IReportService
                     c.Item().Text($"Inspector Summary: {inspection.SummaryNotes ?? "None recorded."}").FontSize(8.5f).FontColor(SlateMuted);
                     c.Item().PaddingTop(4).Text($"Reviewer Notes: {inspection.ReviewNotes ?? "Pending final review."}").FontSize(8.5f).FontColor(SlateMuted);
                 });
-            });
+            }, cancellationToken);
     }
 
     public async Task<byte[]> GenerateCorrectiveActionsReportPdfAsync(
@@ -371,7 +387,19 @@ public sealed class QuestPdfReportService : IReportService
         if (toUtc.HasValue) query = query.Where(a => a.CreatedAt <= toUtc.Value);
 
         var now = DateTime.UtcNow;
-        var allActions = await query.OrderBy(a => a.DueDate).ToListAsync(cancellationToken);
+        var allActions = await query
+            .OrderBy(a => a.DueDate)
+            .Select(a => new
+            {
+                a.ActionCode,
+                FacilityCode = a.Facility.Code,
+                a.Title,
+                FindingCode = a.RiskFinding.FindingCode,
+                a.AssignedToUserId,
+                a.Status,
+                a.DueDate
+            })
+            .ToListAsync(cancellationToken);
         var actions = overdueOnly
             ? allActions.Where(a => CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now)).ToList()
             : allActions;
@@ -379,7 +407,7 @@ public sealed class QuestPdfReportService : IReportService
         var assigneeIds = actions.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value).Distinct();
         var users = await _userDirectory.GetUsersByIdsAsync(assigneeIds, cancellationToken);
 
-        return BuildDocument(
+        return await BuildDocumentAsync(
             org.Name,
             org.IsDemoData,
             overdueOnly ? "Overdue Corrective Actions Report" : "Corrective Actions Tracker Report",
@@ -431,8 +459,8 @@ public sealed class QuestPdfReportService : IReportService
                             : "Unassigned";
 
                         BodyCell(table, a.ActionCode);
-                        BodyCell(table, a.Facility.Code);
-                        BodyCell(table, $"{a.Title} ({a.RiskFinding.FindingCode})");
+                        BodyCell(table, a.FacilityCode);
+                        BodyCell(table, $"{a.Title} ({a.FindingCode})");
                         BodyCell(table, owner);
                         BodyCell(table, a.Status.ToString());
                         table.Cell().BorderBottom(0.5f).BorderColor(BorderGray).Padding(4)
@@ -441,7 +469,7 @@ public sealed class QuestPdfReportService : IReportService
                         BodyCell(table, tier > 0 ? $"T{tier}" : "—", true);
                     }
                 });
-            });
+            }, cancellationToken);
     }
 
     public async Task<byte[]> GenerateExecutiveSummaryPdfAsync(
@@ -455,6 +483,7 @@ public sealed class QuestPdfReportService : IReportService
         var facilities = await _db.Facilities.AsNoTracking()
             .Where(f => restricted == null || restricted.Contains(f.Id))
             .OrderBy(f => f.Code)
+            .Select(f => new { f.Id, f.Code, f.Name })
             .ToListAsync(cancellationToken);
 
         var facilityIds = facilities.Select(f => f.Id).ToList();
@@ -464,9 +493,14 @@ public sealed class QuestPdfReportService : IReportService
         var findingsQuery = _db.RiskFindings.AsNoTracking().Where(r => facilityIds.Contains(r.FacilityId));
         if (fromUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt >= fromUtc.Value);
         if (toUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt <= toUtc.Value);
-        var findings = await findingsQuery.ToListAsync(cancellationToken);
+        var findings = await findingsQuery
+            .Select(r => new { r.FacilityId, r.Status, r.CurrentLevel, r.CurrentScore, r.Category })
+            .ToListAsync(cancellationToken);
 
-        var actions = await _db.CorrectiveActions.AsNoTracking().Where(a => facilityIds.Contains(a.FacilityId)).ToListAsync(cancellationToken);
+        var actions = await _db.CorrectiveActions.AsNoTracking()
+            .Where(a => facilityIds.Contains(a.FacilityId))
+            .Select(a => new { a.FacilityId, a.Status, a.DueDate })
+            .ToListAsync(cancellationToken);
         var now = DateTime.UtcNow;
         var openFindings = findings.Where(f => f.Status is RiskFindingStatus.Open or RiskFindingStatus.InRemediation).ToList();
         var overdueActions = actions.Count(a => CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now));
@@ -477,7 +511,7 @@ public sealed class QuestPdfReportService : IReportService
             .OrderByDescending(x => x.Count)
             .ToList();
 
-        return BuildDocument(
+        return await BuildDocumentAsync(
             org.Name,
             org.IsDemoData,
             "Executive Management Risk Summary",
@@ -557,7 +591,7 @@ public sealed class QuestPdfReportService : IReportService
 
                 content.Item().PaddingTop(12).Border(0.5f).BorderColor(BorderGray).Background(SurfaceLight).Padding(8)
                     .Text(RiskScoringEngine.Disclaimer).FontSize(7.5f).FontColor(SlateMuted).Italic();
-            });
+            }, cancellationToken);
     }
 
     private async Task<Domain.Entities.Organization> GetCurrentOrgAsync(CancellationToken ct)
@@ -566,6 +600,26 @@ public sealed class QuestPdfReportService : IReportService
             .AsNoTracking()
             .FirstOrDefaultAsync(o => o.Id == _currentUser.OrganizationId, ct)
             ?? throw new NotFoundException("Organization", _currentUser.OrganizationId);
+    }
+
+    private static async Task<byte[]> BuildDocumentAsync(
+        string orgName,
+        bool isDemoData,
+        string reportTitle,
+        string subtitle,
+        string dateRange,
+        Action<ColumnDescriptor> composeBody,
+        CancellationToken cancellationToken)
+    {
+        await PdfRenderGate.WaitAsync(cancellationToken);
+        try
+        {
+            return BuildDocument(orgName, isDemoData, reportTitle, subtitle, dateRange, composeBody);
+        }
+        finally
+        {
+            PdfRenderGate.Release();
+        }
     }
 
     private static byte[] BuildDocument(

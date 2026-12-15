@@ -6,6 +6,7 @@ import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
 import { EmptyState, ErrorBanner, LoadingState, Pagination, SortableTh } from '../components/UiPrimitives';
 import type { ActionPriority, CorrectiveActionStatus, CorrectiveActionSummaryDto, FacilityOptionDto, PagedResult } from '../types/api';
 import { actionBadgeClass, formatDate, formatEnum, priorityBadgeClass, riskBadgeClass } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
 
 const STATUSES: CorrectiveActionStatus[] = ['Open', 'Assigned', 'InProgress', 'PendingVerification', 'Completed', 'Reopened', 'Cancelled'];
 const PRIORITIES: ActionPriority[] = ['Critical', 'High', 'Medium', 'Low'];
@@ -14,6 +15,7 @@ export function ActionsPage() {
   const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
   const [status, setStatus] = useState(searchParams.get('status') ?? '');
   const [priority, setPriority] = useState('');
@@ -27,10 +29,11 @@ export function ActionsPage() {
   });
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['actions', page, search, facilityId, status, priority, overdueOnly, sortBy, sortDir],
-    queryFn: () =>
+    queryKey: ['actions', page, debouncedSearch, facilityId, status, priority, overdueOnly, sortBy, sortDir],
+    queryFn: ({ signal }) =>
       apiRequest<PagedResult<CorrectiveActionSummaryDto>>(
-        `/api/v1/actions${buildQuery({ page, pageSize: 15, search, facilityId, status, priority, overdueOnly: overdueOnly || undefined, sortBy, sortDir })}`,
+        `/api/v1/actions${buildQuery({ page, pageSize: 15, search: debouncedSearch, facilityId, status, priority, overdueOnly: overdueOnly || undefined, sortBy, sortDir })}`,
+        { signal },
       ),
   });
 

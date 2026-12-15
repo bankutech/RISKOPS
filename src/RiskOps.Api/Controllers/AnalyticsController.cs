@@ -49,30 +49,47 @@ public sealed class AnalyticsController : ControllerBase
         var activeConfig = await _db.RiskScoringConfigs.AsNoTracking()
             .Where(c => c.IsActive)
             .OrderByDescending(c => c.Version)
-            .FirstAsync(cancellationToken);
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? throw new RiskOps.Domain.Common.ConflictException("No active risk scoring configuration exists for your organization.");
 
         var facilitiesQuery = _db.Facilities.AsNoTracking().AsQueryable();
         if (facilityId.HasValue) facilitiesQuery = facilitiesQuery.Where(f => f.Id == facilityId.Value);
         else if (restricted is not null) facilitiesQuery = facilitiesQuery.Where(f => restricted.Contains(f.Id));
-        var facilities = await facilitiesQuery.OrderBy(f => f.Code).ToListAsync(cancellationToken);
+        var facilities = await facilitiesQuery
+            .OrderBy(f => f.Code)
+            .Select(f => new { f.Id, f.Code, f.Name, f.Type })
+            .ToListAsync(cancellationToken);
         var facIds = facilities.Select(f => f.Id).ToList();
 
         var totalAssets = await _db.Assets.AsNoTracking()
             .CountAsync(a => facIds.Contains(a.FacilityId), cancellationToken);
 
+        // Lean scalar projections avoid hydrating multi-KB description/explanation/notes columns into RAM.
         var inspectionsQuery = _db.Inspections.AsNoTracking().Where(i => facIds.Contains(i.FacilityId));
         if (fromUtc.HasValue) inspectionsQuery = inspectionsQuery.Where(i => i.ScheduledDate >= fromUtc.Value);
         if (toUtc.HasValue) inspectionsQuery = inspectionsQuery.Where(i => i.ScheduledDate <= toUtc.Value);
-        var inspections = await inspectionsQuery.ToListAsync(cancellationToken);
+        var inspections = await inspectionsQuery
+            .Select(i => new { i.FacilityId, i.Status, i.ApprovedAt })
+            .ToListAsync(cancellationToken);
 
         var findingsQuery = _db.RiskFindings.AsNoTracking().Where(r => facIds.Contains(r.FacilityId));
         if (fromUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt >= fromUtc.Value);
         if (toUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt <= toUtc.Value);
-        var findings = await findingsQuery.ToListAsync(cancellationToken);
+        var findings = await findingsQuery
+            .Select(r => new
+            {
+                r.FacilityId,
+                r.Status,
+                r.CurrentLevel,
+                r.CurrentScore,
+                r.CurrentLikelihood,
+                r.CurrentSeverity,
+                r.Category,
+                r.IdentifiedAt
+            })
+            .ToListAsync(cancellationToken);
 
         var actionsQuery = _db.CorrectiveActions.AsNoTracking()
-            .Include(a => a.Facility)
-            .Include(a => a.RiskFinding)
             .Where(a => facIds.Contains(a.FacilityId));
 
         if (_currentUser.IsInRole(RoleNames.MaintenanceEngineer) &&
@@ -80,7 +97,9 @@ public sealed class AnalyticsController : ControllerBase
         {
             actionsQuery = actionsQuery.Where(a => a.AssignedToUserId == _currentUser.UserId);
         }
-        var actions = await actionsQuery.ToListAsync(cancellationToken);
+        var actions = await actionsQuery
+            .Select(a => new { a.FacilityId, a.Status, a.DueDate, a.CompletedAt })
+            .ToListAsync(cancellationToken);
 
         var now = DateTime.UtcNow;
         var openFindings = findings.Where(f => f.Status is RiskFindingStatus.Open or RiskFindingStatus.InRemediation).ToList();
@@ -134,8 +153,24 @@ public sealed class AnalyticsController : ControllerBase
             .OrderByDescending(x => x.Count)
             .ToList();
 
-        // 6-month trend series computed from real timestamps
-        var trends = BuildMonthlyTrends(findings, actions, inspections, 6, now);
+        // 6-month trend series computed from narrow projected timestamps
+        var trends = new List<MonthlyTrendPointDto>(6);
+        var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (var i = 5; i >= 0; i--)
+        {
+            var start = currentMonthStart.AddMonths(-i);
+            var end = start.AddMonths(1);
+            var mFindings = findings.Where(f => f.IdentifiedAt >= start && f.IdentifiedAt < end).ToList();
+            var mActions = actions.Count(a => a.CompletedAt.HasValue && a.CompletedAt.Value >= start && a.CompletedAt.Value < end);
+            var mInspections = inspections.Count(ins => ins.ApprovedAt.HasValue && ins.ApprovedAt.Value >= start && ins.ApprovedAt.Value < end);
+            trends.Add(new MonthlyTrendPointDto(
+                start.ToString("MMM yyyy"),
+                mFindings.Count,
+                mFindings.Count(f => f.CurrentLevel is RiskLevel.High or RiskLevel.Critical),
+                mActions,
+                mInspections,
+                mFindings.Count == 0 ? 0 : Math.Round(mFindings.Average(f => f.CurrentScore), 1)));
+        }
 
         var facNameMap = facilities.ToDictionary(f => f.Id, f => f.Name);
         var auditQuery = _db.AuditLogs.AsNoTracking()
@@ -156,19 +191,42 @@ public sealed class AnalyticsController : ControllerBase
                 al.CorrelationId, al.IpAddress, al.OccurredAt))
             .ToListAsync(cancellationToken);
 
-        var urgentOverdueEntities = actions
-            .Where(a => CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now))
+        // Fetch only top 6 overdue actions directly via SQL TOP(6) instead of sorting full list in RAM.
+        var overdueQuery = _db.CorrectiveActions.AsNoTracking()
+            .Where(a => facIds.Contains(a.FacilityId) &&
+                        a.Status != CorrectiveActionStatus.Completed &&
+                        a.Status != CorrectiveActionStatus.Cancelled &&
+                        a.DueDate < now);
+
+        if (_currentUser.IsInRole(RoleNames.MaintenanceEngineer) &&
+            !_currentUser.HasAnyRole(RoleNames.Administrator, RoleNames.RiskEngineer, RoleNames.FacilityManager, RoleNames.Management))
+        {
+            overdueQuery = overdueQuery.Where(a => a.AssignedToUserId == _currentUser.UserId);
+        }
+
+        var urgentOverdueEntities = await overdueQuery
             .OrderBy(a => a.DueDate)
             .Take(6)
-            .ToList();
+            .Select(a => new
+            {
+                a.Id, a.ActionCode, a.FacilityId,
+                FacilityCode = a.Facility.Code, FacilityName = a.Facility.Name,
+                a.RiskFindingId,
+                RiskFindingCode = a.RiskFinding.FindingCode,
+                RiskFindingTitle = a.RiskFinding.Title,
+                RiskLevel = a.RiskFinding.CurrentLevel,
+                a.Title, a.Priority, a.Status, a.AssignedToUserId,
+                a.DueDate, a.ProgressPercent, a.CompletedAt, a.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
 
         var users = await _userDirectory.GetUsersByIdsAsync(
             urgentOverdueEntities.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value),
             cancellationToken);
 
         var urgentOverdue = urgentOverdueEntities.Select(a => new CorrectiveActionSummaryDto(
-            a.Id, a.ActionCode, a.FacilityId, a.Facility.Code, a.Facility.Name,
-            a.RiskFindingId, a.RiskFinding.FindingCode, a.RiskFinding.Title, a.RiskFinding.CurrentLevel,
+            a.Id, a.ActionCode, a.FacilityId, a.FacilityCode, a.FacilityName,
+            a.RiskFindingId, a.RiskFindingCode, a.RiskFindingTitle, a.RiskLevel,
             a.Title, a.Priority, a.Status, a.AssignedToUserId,
             a.AssignedToUserId.HasValue ? users.GetValueOrDefault(a.AssignedToUserId.Value)?.FullName : null,
             a.DueDate, a.ProgressPercent, true,
@@ -209,37 +267,61 @@ public sealed class AnalyticsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
-        var dash = await GetDashboard(null, fromUtc, toUtc, cancellationToken);
-        return dash.Value is not null ? Ok(dash.Value.FacilityComparison) : Ok(Array.Empty<FacilityComparisonDto>());
-    }
+        var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
+        var facilities = await _db.Facilities.AsNoTracking()
+            .Where(f => restricted == null || restricted.Contains(f.Id))
+            .OrderBy(f => f.Code)
+            .Select(f => new { f.Id, f.Code, f.Name, f.Type })
+            .ToListAsync(cancellationToken);
+        var facIds = facilities.Select(f => f.Id).ToList();
 
-    private static List<MonthlyTrendPointDto> BuildMonthlyTrends(
-        List<Domain.Entities.RiskFinding> findings,
-        List<Domain.Entities.CorrectiveAction> actions,
-        List<Domain.Entities.Inspection> inspections,
-        int months,
-        DateTime nowUtc)
-    {
-        var points = new List<MonthlyTrendPointDto>(months);
-        var currentMonthStart = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var assetCounts = await _db.Assets.AsNoTracking()
+            .Where(a => facIds.Contains(a.FacilityId))
+            .GroupBy(a => a.FacilityId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
 
-        for (var i = months - 1; i >= 0; i--)
+        var inspQuery = _db.Inspections.AsNoTracking().Where(i => facIds.Contains(i.FacilityId));
+        if (fromUtc.HasValue) inspQuery = inspQuery.Where(i => i.ScheduledDate >= fromUtc.Value);
+        if (toUtc.HasValue) inspQuery = inspQuery.Where(i => i.ScheduledDate <= toUtc.Value);
+        var inspCounts = await inspQuery
+            .GroupBy(i => i.FacilityId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+
+        var findingsQuery = _db.RiskFindings.AsNoTracking()
+            .Where(r => facIds.Contains(r.FacilityId) &&
+                        (r.Status == RiskFindingStatus.Open || r.Status == RiskFindingStatus.InRemediation));
+        if (fromUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt >= fromUtc.Value);
+        if (toUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt <= toUtc.Value);
+        var openFindings = await findingsQuery
+            .Select(r => new { r.FacilityId, r.CurrentLevel, r.CurrentScore })
+            .ToListAsync(cancellationToken);
+
+        var now = DateTime.UtcNow;
+        var actions = await _db.CorrectiveActions.AsNoTracking()
+            .Where(a => facIds.Contains(a.FacilityId))
+            .Select(a => new { a.FacilityId, a.Status, a.DueDate })
+            .ToListAsync(cancellationToken);
+
+        var result = facilities.Select(f =>
         {
-            var start = currentMonthStart.AddMonths(-i);
-            var end = start.AddMonths(1);
-            var mFindings = findings.Where(f => f.IdentifiedAt >= start && f.IdentifiedAt < end).ToList();
-            var mActions = actions.Count(a => a.CompletedAt.HasValue && a.CompletedAt.Value >= start && a.CompletedAt.Value < end);
-            var mInspections = inspections.Count(ins => ins.ApprovedAt.HasValue && ins.ApprovedAt.Value >= start && ins.ApprovedAt.Value < end);
+            var ff = openFindings.Where(r => r.FacilityId == f.Id).ToList();
+            var fa = actions.Where(a => a.FacilityId == f.Id).ToList();
+            return new FacilityComparisonDto(
+                f.Id, f.Code, f.Name, f.Type,
+                assetCounts.GetValueOrDefault(f.Id),
+                ff.Count,
+                ff.Count(r => r.CurrentLevel == RiskLevel.Critical),
+                ff.Count(r => r.CurrentLevel == RiskLevel.High),
+                ff.Count(r => r.CurrentLevel == RiskLevel.Moderate),
+                ff.Count(r => r.CurrentLevel == RiskLevel.Low),
+                fa.Count(a => CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now)),
+                fa.Count(a => a.Status == CorrectiveActionStatus.Completed),
+                ff.Count == 0 ? 0 : Math.Round(ff.Average(r => r.CurrentScore), 1),
+                inspCounts.GetValueOrDefault(f.Id));
+        }).ToList();
 
-            points.Add(new MonthlyTrendPointDto(
-                start.ToString("MMM yyyy"),
-                mFindings.Count,
-                mFindings.Count(f => f.CurrentLevel is RiskLevel.High or RiskLevel.Critical),
-                mActions,
-                mInspections,
-                mFindings.Count == 0 ? 0 : Math.Round(mFindings.Average(f => f.CurrentScore), 1)));
-        }
-
-        return points;
+        return Ok(result);
     }
 }

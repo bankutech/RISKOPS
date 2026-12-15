@@ -8,6 +8,7 @@ import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
 import type { AssetCategory, AssetCriticality, AssetDto, AssetStatus, FacilityOptionDto, PagedResult } from '../types/api';
 import { formatDate, formatEnum } from '../utils/format';
+import { useDebouncedValue } from '../utils/hooks';
 
 const CATEGORIES: AssetCategory[] = ['ElectricalInfrastructure', 'FireProtection', 'IndustrialMachinery', 'WaterInfrastructure', 'StorageFacility', 'EmergencySystem', 'BuildingInfrastructure'];
 const STATUSES: AssetStatus[] = ['Operational', 'Degraded', 'UnderMaintenance', 'OutOfService', 'Decommissioned'];
@@ -22,6 +23,7 @@ export function AssetsPage() {
 
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
   const [category, setCategory] = useState('');
   const [status, setStatus] = useState('');
@@ -51,10 +53,11 @@ export function AssetsPage() {
   });
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['assets', page, search, facilityId, category, status, sortBy, sortDir],
-    queryFn: () =>
+    queryKey: ['assets', page, debouncedSearch, facilityId, category, status, sortBy, sortDir],
+    queryFn: ({ signal }) =>
       apiRequest<PagedResult<AssetDto>>(
-        `/api/v1/assets${buildQuery({ page, pageSize: 15, search, facilityId, category, status, sortBy, sortDir })}`,
+        `/api/v1/assets${buildQuery({ page, pageSize: 15, search: debouncedSearch, facilityId, category, status, sortBy, sortDir })}`,
+        { signal },
       ),
   });
 
