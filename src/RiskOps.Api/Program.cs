@@ -1,0 +1,213 @@
+using System.Text;
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
+using RiskOps.Api.Middleware;
+using RiskOps.Api.Services;
+using RiskOps.Application;
+using RiskOps.Application.Abstractions;
+using RiskOps.Application.Common;
+using RiskOps.Infrastructure;
+using RiskOps.Infrastructure.Persistence;
+using Serilog;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Structured logging via Serilog (redacts sensitive headers/tokens by design)
+builder.Host.UseSerilog((ctx, services, cfg) => cfg
+    .ReadFrom.Configuration(ctx.Configuration)
+    .Enrich.FromLogContext()
+    .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {CorrelationId} {Message:lj}{NewLine}{Exception}"));
+
+// Optional Azure Application Insights telemetry (activated only when connection string is provided)
+var aiConnectionString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]
+                         ?? builder.Configuration["ApplicationInsights:ConnectionString"];
+if (!string.IsNullOrWhiteSpace(aiConnectionString))
+{
+    builder.Services.AddApplicationInsightsTelemetry(opts => opts.ConnectionString = aiConnectionString);
+}
+
+var skipDefaultSqlServer = builder.Configuration.GetValue<bool>("Testing:UseCustomDbProvider");
+
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+builder.Services.AddRiskOpsApplication();
+builder.Services.AddRiskOpsInfrastructure(builder.Configuration, configureDefaultSqlServer: !skipDefaultSqlServer);
+
+// Authentication: JWT Bearer (short-lived access token in memory + HttpOnly refresh cookie)
+var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
+var jwtOptions = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
+if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey) || jwtOptions.SigningKey.Length < 32)
+{
+    throw new InvalidOperationException(
+        "Jwt:SigningKey must be set via user-secrets, environment variable (Jwt__SigningKey), or configuration (min 32 characters). " +
+        "Run scripts/setup-dev-secrets.ps1 for local development.");
+}
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SigningKey)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = System.Security.Claims.ClaimTypes.Name,
+            RoleClaimType = System.Security.Claims.ClaimTypes.Role
+        };
+    });
+
+builder.Services.AddAuthorization();
+
+// Controllers with clean string enums in JSON payloads
+builder.Services.AddControllers()
+    .AddJsonOptions(opts =>
+    {
+        opts.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    });
+
+// Global RFC 9457 ProblemDetails exception handling
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+// Strict CORS allowlist
+var corsOptions = builder.Configuration.GetSection(CorsOptions.SectionName).Get<CorsOptions>() ?? new CorsOptions();
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("RiskOpsWeb", policy =>
+    {
+        policy.WithOrigins(corsOptions.AllowedOrigins)
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials();
+    });
+});
+
+// Rate limiting on auth and file uploads
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddFixedWindowLimiter("auth", opt =>
+    {
+        opt.Window = TimeSpan.FromMinutes(1);
+        opt.PermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 20);
+        opt.QueueLimit = 0;
+    });
+    options.AddFixedWindowLimiter("uploads", opt =>
+    {
+        opt.Window = TimeSpan.FromMinutes(1);
+        opt.PermitLimit = 30;
+        opt.QueueLimit = 0;
+    });
+});
+
+// Native ASP.NET Core OpenAPI 3.1 + Bearer security scheme
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, _, _) =>
+    {
+        document.Info = new OpenApiInfo
+        {
+            Title = "RiskOps Enterprise Property Risk Intelligence API",
+            Version = "v1",
+            Description = "REST API for facility asset inventory, digital inspections, explainable 5×5 risk scoring, corrective actions (CAPA), reporting, and immutable audit logging."
+        };
+        document.Components ??= new OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            Description = "Paste the short-lived JWT access token from POST /api/v1/auth/login."
+        };
+        return Task.CompletedTask;
+    });
+});
+
+// Health checks (liveness + database readiness)
+builder.Services.AddHealthChecks()
+    .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
+    .AddDbContextCheck<RiskOpsDbContext>("database", failureStatus: HealthStatus.Unhealthy, tags: ["ready"]);
+
+var app = builder.Build();
+
+app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseExceptionHandler();
+
+if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("OpenApi:Enabled"))
+{
+    app.MapOpenApi();
+    app.UseSwaggerUI(c =>
+    {
+        c.SwaggerEndpoint("/openapi/v1.json", "RiskOps API v1");
+        c.RoutePrefix = "swagger";
+        c.DocumentTitle = "RiskOps API Documentation";
+    });
+}
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+
+app.UseCors("RiskOpsWeb");
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = r => r.Tags.Contains("live")
+}).AllowAnonymous();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = r => r.Tags.Contains("ready")
+}).AllowAnonymous();
+
+// Apply pending migrations & seed demo data when explicitly enabled (never run silently on prod without flag)
+var autoMigrate = builder.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup");
+if (autoMigrate || builder.Configuration.GetValue<bool>("Seed:Enabled"))
+{
+    using var scope = app.Services.CreateScope();
+    var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+    try
+    {
+        if (autoMigrate)
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+            if (db.Database.IsSqlServer())
+                await db.Database.MigrateAsync();
+        }
+
+        var seeder = scope.ServiceProvider.GetRequiredService<DataSeeder>();
+        await seeder.SeedDemoDataAsync();
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Database initialization or seeding failed on startup.");
+        if (builder.Configuration.GetValue<bool>("Database:FailFastOnStartupError", true))
+            throw;
+    }
+}
+
+app.Run();
+
+public partial class Program;

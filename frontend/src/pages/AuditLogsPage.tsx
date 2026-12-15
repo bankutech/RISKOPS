@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Search } from 'lucide-react';
+import { apiRequest, buildQuery } from '../api/client';
+import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination } from '../components/UiPrimitives';
+import type { AuditLogDto, PagedResult } from '../types/api';
+import { formatDateTime } from '../utils/format';
+
+export function AuditLogsPage() {
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [entityType, setEntityType] = useState('');
+  const [selected, setSelected] = useState<AuditLogDto | null>(null);
+
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['audit-logs', page, search, entityType],
+    queryFn: () =>
+      apiRequest<PagedResult<AuditLogDto>>(
+        `/api/v1/audit-logs${buildQuery({ page, pageSize: 20, search, entityType })}`,
+      ),
+  });
+
+  const pretty = (raw?: string | null) => {
+    if (!raw) return '—';
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  };
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Audit Logs</h1>
+          <p className="page-subtitle">Immutable append-only history of security and business-critical events. Edits and deletions are blocked server-side.</p>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="toolbar">
+          <div className="toolbar-group">
+            <div className="search-input">
+              <Search size={14} aria-hidden="true" />
+              <input type="search" placeholder="Search action, user email, entity ID..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+            </div>
+            <select className="filter-select" aria-label="Filter by entity type" value={entityType} onChange={(e) => { setEntityType(e.target.value); setPage(1); }}>
+              <option value="">All Entities</option>
+              {['User', 'Organization', 'Facility', 'Asset', 'AssetMaintenanceRecord', 'Inspection', 'RiskFinding', 'RiskScoringConfig', 'CorrectiveAction', 'Attachment', 'Report'].map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {isLoading && <LoadingState />}
+        {error && <div className="panel-body"><ErrorBanner error={error} onRetry={() => void refetch()} /></div>}
+        {data && data.items.length === 0 && <EmptyState title="No audit events matched" />}
+
+        {data && data.items.length > 0 && (
+          <>
+            <div className="table-wrapper" tabIndex={0} role="region" aria-label="Audit logs table">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Timestamp (UTC)</th>
+                    <th scope="col">Actor</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Entity</th>
+                    <th scope="col">Facility</th>
+                    <th scope="col">Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((log) => (
+                    <tr key={log.id}>
+                      <td className="mono" style={{ fontSize: 11.5 }}>{formatDateTime(log.occurredAt)}</td>
+                      <td>{log.userEmail ?? 'system'}</td>
+                      <td><span className="badge badge-neutral mono">{log.actionType}</span></td>
+                      <td>
+                        <div>{log.entityType}</div>
+                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{log.entityId.slice(0, 16)}</div>
+                      </td>
+                      <td>{log.facilityName ?? '—'}</td>
+                      <td>
+                        <button type="button" className="btn btn-sm" onClick={() => setSelected(log)}>
+                          Inspect
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination page={data.page} pageSize={data.pageSize} totalCount={data.totalCount} onPageChange={setPage} />
+          </>
+        )}
+      </div>
+
+      <ModalDialog
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        title={selected ? `Audit Event — ${selected.actionType}` : 'Audit Event'}
+        size="lg"
+        footer={<button type="button" className="btn" onClick={() => setSelected(null)}>Close</button>}
+      >
+        {selected && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="detail-kv">
+              <div><div className="kv-label">Occurred At</div><div className="kv-value mono">{formatDateTime(selected.occurredAt)}</div></div>
+              <div><div className="kv-label">User</div><div className="kv-value">{selected.userEmail ?? 'system'}</div></div>
+              <div><div className="kv-label">Entity</div><div className="kv-value mono">{selected.entityType} / {selected.entityId}</div></div>
+              <div><div className="kv-label">Correlation ID</div><div className="kv-value mono">{selected.correlationId ?? '—'}</div></div>
+            </div>
+            <div className="grid-2" style={{ marginBottom: 0 }}>
+              <div>
+                <div className="kv-label" style={{ marginBottom: 4 }}>Previous Value</div>
+                <pre className="mono" style={{ background: 'var(--bg-surface-subtle)', border: '1px solid var(--border)', borderRadius: 4, padding: 10, fontSize: 11.5, overflow: 'auto', margin: 0 }}>{pretty(selected.previousValueJson)}</pre>
+              </div>
+              <div>
+                <div className="kv-label" style={{ marginBottom: 4 }}>New Value</div>
+                <pre className="mono" style={{ background: 'var(--bg-surface-subtle)', border: '1px solid var(--border)', borderRadius: 4, padding: 10, fontSize: 11.5, overflow: 'auto', margin: 0 }}>{pretty(selected.newValueJson)}</pre>
+              </div>
+            </div>
+            {selected.metadataJson && (
+              <div>
+                <div className="kv-label" style={{ marginBottom: 4 }}>Metadata</div>
+                <pre className="mono" style={{ background: 'var(--bg-surface-subtle)', border: '1px solid var(--border)', borderRadius: 4, padding: 10, fontSize: 11.5, overflow: 'auto', margin: 0 }}>{pretty(selected.metadataJson)}</pre>
+              </div>
+            )}
+          </div>
+        )}
+      </ModalDialog>
+    </div>
+  );
+}

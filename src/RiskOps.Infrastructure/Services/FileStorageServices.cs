@@ -1,0 +1,130 @@
+using System.Security.Cryptography;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using Microsoft.Extensions.Options;
+using RiskOps.Application.Abstractions;
+using RiskOps.Application.Common;
+using RiskOps.Domain.Enums;
+
+namespace RiskOps.Infrastructure.Services;
+
+public sealed class LocalFileStorageService : IFileStorageService
+{
+    private readonly string _basePath;
+
+    public StorageProviderType ProviderType => StorageProviderType.Local;
+
+    public LocalFileStorageService(IOptions<StorageOptions> options)
+    {
+        var configured = options.Value.LocalBasePath;
+        _basePath = Path.IsPathRooted(configured)
+            ? Path.GetFullPath(configured)
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configured));
+        Directory.CreateDirectory(_basePath);
+    }
+
+    public async Task<StoredFileResult> SaveAsync(
+        Stream content,
+        string extension,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        _ = contentType;
+        var key = $"{DateTime.UtcNow:yyyy/MM}/{Guid.NewGuid():N}{extension.ToLowerInvariant()}";
+        var fullPath = ResolveSafePath(key);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+        using var sha = SHA256.Create();
+        await using var fs = new FileStream(fullPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
+        await using var cs = new CryptoStream(fs, sha, CryptoStreamMode.Write);
+        await content.CopyToAsync(cs, cancellationToken);
+        await cs.FlushFinalBlockAsync(cancellationToken);
+
+        var hash = Convert.ToHexStringLower(sha.Hash ?? []);
+        return new StoredFileResult(key, hash, ProviderType);
+    }
+
+    public Task<Stream?> OpenReadAsync(string storedFileKey, CancellationToken cancellationToken = default)
+    {
+        var fullPath = ResolveSafePath(storedFileKey);
+        if (!File.Exists(fullPath))
+            return Task.FromResult<Stream?>(null);
+
+        Stream stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
+        return Task.FromResult<Stream?>(stream);
+    }
+
+    public Task DeleteAsync(string storedFileKey, CancellationToken cancellationToken = default)
+    {
+        var fullPath = ResolveSafePath(storedFileKey);
+        if (File.Exists(fullPath))
+            File.Delete(fullPath);
+        return Task.CompletedTask;
+    }
+
+    private string ResolveSafePath(string key)
+    {
+        var normalized = key.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        var fullPath = Path.GetFullPath(Path.Combine(_basePath, normalized));
+        if (!fullPath.StartsWith(_basePath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Attempted path traversal outside storage directory.");
+        return fullPath;
+    }
+}
+
+public sealed class AzureBlobStorageService : IFileStorageService
+{
+    private readonly BlobContainerClient _container;
+
+    public StorageProviderType ProviderType => StorageProviderType.AzureBlob;
+
+    public AzureBlobStorageService(IOptions<StorageOptions> options)
+    {
+        var cfg = options.Value;
+        if (string.IsNullOrWhiteSpace(cfg.AzureBlobConnectionString))
+        {
+            throw new InvalidOperationException(
+                "Storage:AzureBlobConnectionString is required when Storage:Provider is 'AzureBlob'.");
+        }
+        _container = new BlobContainerClient(cfg.AzureBlobConnectionString, cfg.AzureBlobContainerName);
+    }
+
+    public async Task<StoredFileResult> SaveAsync(
+        Stream content,
+        string extension,
+        string contentType,
+        CancellationToken cancellationToken = default)
+    {
+        await _container.CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: cancellationToken);
+
+        var key = $"{DateTime.UtcNow:yyyy/MM}/{Guid.NewGuid():N}{extension.ToLowerInvariant()}";
+        var blob = _container.GetBlobClient(key);
+
+        using var buffer = new MemoryStream();
+        await content.CopyToAsync(buffer, cancellationToken);
+        buffer.Position = 0;
+        var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(buffer, cancellationToken));
+        buffer.Position = 0;
+
+        await blob.UploadAsync(buffer, new BlobUploadOptions
+        {
+            HttpHeaders = new BlobHttpHeaders { ContentType = contentType }
+        }, cancellationToken);
+
+        return new StoredFileResult(key, hash, ProviderType);
+    }
+
+    public async Task<Stream?> OpenReadAsync(string storedFileKey, CancellationToken cancellationToken = default)
+    {
+        var blob = _container.GetBlobClient(storedFileKey);
+        if (!await blob.ExistsAsync(cancellationToken)) return null;
+        var response = await blob.DownloadStreamingAsync(cancellationToken: cancellationToken);
+        return response.Value.Content;
+    }
+
+    public async Task DeleteAsync(string storedFileKey, CancellationToken cancellationToken = default)
+    {
+        var blob = _container.GetBlobClient(storedFileKey);
+        await blob.DeleteIfExistsAsync(cancellationToken: cancellationToken);
+    }
+}

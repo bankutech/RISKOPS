@@ -1,0 +1,28 @@
+# Local development stack targeting Microsoft SQL Server.
+# IMPORTANT FOR WINDOWS ARM64:
+#   Microsoft's mssql/server:2022-latest image is linux/amd64 only. On x64 Linux/Windows hosts
+#   and Apple Silicon (Rosetta 2) it runs directly. On Windows 11 ARM64 hosts where QEMU
+#   emulation fails, use a remote SQL Server instance or the Azure SQL Database Free Offer
+#   via ConnectionStrings__DefaultConnection in user-secrets / .env instead.
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    container_name: riskops-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${RISKOPS_SA_PASSWORD:?Set RISKOPS_SA_PASSWORD in .env before running docker compose}"
+    ports:
+      - "1433:1433"
+    volumes:
+      - riskops_sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -No -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  riskops_sqldata:

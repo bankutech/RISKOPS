@@ -1,0 +1,84 @@
+# ------------------------------------------------------------------------------
+# RiskOps .gitignore
+# ------------------------------------------------------------------------------
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+appsettings.*.Local.json
+*.pfx
+*.key
+*.pem
+*.cer
+*.secrets.json
+secrets.json
+
+# .NET / Visual Studio
+bin/
+obj/
+out/
+publish/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+arm64/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+*.nupkg
+*.snupkg
+TestResults/
+coverage/
+*.trx
+*.coverage
+
+# Databases & local uploads
+*.mdf
+*.ldf
+*.ndf
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.bak
+App_Data/
+uploads/
+storage/
+src/RiskOps.Api/uploads/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Node / Vite / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/
+frontend/coverage/
+node_modules/
+dist/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+.idea/
+
+# Temporary / artifacts
+*.tmp
+*.temp
+*.swp
+tmp/

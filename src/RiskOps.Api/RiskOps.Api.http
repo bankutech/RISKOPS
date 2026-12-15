@@ -1,0 +1,45 @@
+@baseUrl = http://localhost:5119
+@token = PASTE_JWT_FROM_LOGIN_RESPONSE
+
+### Health Check (Liveness)
+GET {{baseUrl}}/health/live
+
+### Health Check (Readiness - verifies SQL Server connectivity)
+GET {{baseUrl}}/health/ready
+
+### Login (replace password with your local Seed:DemoUserPassword)
+POST {{baseUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@apexindustrial.demo",
+  "password": "YOUR_LOCAL_DEMO_PASSWORD"
+}
+
+### Current User
+GET {{baseUrl}}/api/v1/auth/me
+Authorization: Bearer {{token}}
+
+### Dashboard Analytics
+GET {{baseUrl}}/api/v1/analytics/dashboard
+Authorization: Bearer {{token}}
+
+### Facilities (Paginated + Filtered)
+GET {{baseUrl}}/api/v1/facilities?page=1&pageSize=12&sortBy=code&sortDir=asc
+Authorization: Bearer {{token}}
+
+### Risk Register (Critical Only)
+GET {{baseUrl}}/api/v1/risks?level=Critical&pageSize=20
+Authorization: Bearer {{token}}
+
+### Overdue Corrective Actions
+GET {{baseUrl}}/api/v1/actions?overdueOnly=true
+Authorization: Bearer {{token}}
+
+### Download Facility Risk PDF Report
+GET {{baseUrl}}/api/v1/reports/facility-risk
+Authorization: Bearer {{token}}
+
+### Audit Logs (Administrator Only)
+GET {{baseUrl}}/api/v1/audit-logs?page=1&pageSize=20
+Authorization: Bearer {{token}}

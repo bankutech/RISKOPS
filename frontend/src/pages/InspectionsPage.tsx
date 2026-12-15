@@ -1,0 +1,217 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { Plus, Search } from 'lucide-react';
+import { apiRequest, buildQuery } from '../api/client';
+import { useAuth } from '../auth/AuthContext';
+import { useToast } from '../components/ToastContext';
+import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
+import type { FacilityOptionDto, InspectionDetailDto, InspectionStatus, InspectionSummaryDto, InspectionType, PagedResult } from '../types/api';
+import { formatDate, formatEnum, inspectionBadgeClass } from '../utils/format';
+
+const TYPES: InspectionType[] = ['Scheduled', 'AdHoc', 'FollowUp', 'Impairment', 'NaturalHazardReadiness'];
+const STATUSES: InspectionStatus[] = ['Draft', 'InProgress', 'Submitted', 'UnderReview', 'Approved'];
+
+export function InspectionsPage() {
+  const { hasRole } = useAuth();
+  const { notify } = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const canCreate = hasRole('Administrator', 'RiskEngineer');
+
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [facilityId, setFacilityId] = useState('');
+  const [status, setStatus] = useState('');
+  const [sortBy, setSortBy] = useState('scheduled');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const [form, setForm] = useState({
+    facilityId: '',
+    title: '',
+    type: 'Scheduled' as InspectionType,
+    scheduledDate: new Date().toISOString().slice(0, 10),
+    scopeSummary: '',
+    populateDefaultChecklist: true,
+  });
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const { data: facilities } = useQuery({
+    queryKey: ['facility-options'],
+    queryFn: () => apiRequest<FacilityOptionDto[]>('/api/v1/facilities/options'),
+  });
+
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['inspections', page, search, facilityId, status, sortBy, sortDir],
+    queryFn: () =>
+      apiRequest<PagedResult<InspectionSummaryDto>>(
+        `/api/v1/inspections${buildQuery({ page, pageSize: 15, search, facilityId, status, sortBy, sortDir })}`,
+      ),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<InspectionDetailDto>('/api/v1/inspections', {
+        method: 'POST',
+        body: JSON.stringify({
+          facilityId: form.facilityId || facilities?.[0]?.id,
+          title: form.title,
+          type: form.type,
+          scheduledDate: new Date(form.scheduledDate).toISOString(),
+          scopeSummary: form.scopeSummary || null,
+          populateDefaultChecklist: form.populateDefaultChecklist,
+        }),
+      }),
+    onSuccess: (created) => {
+      notify(`Created inspection ${created.inspectionNumber}`, 'success');
+      setModalOpen(false);
+      void qc.invalidateQueries({ queryKey: ['inspections'] });
+      navigate(`/inspections/${created.id}`);
+    },
+    onError: (err) => setFormError(err instanceof Error ? err.message : 'Failed to create inspection.'),
+  });
+
+  const handleSort = (key: string) => {
+    if (sortBy === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else { setSortBy(key); setSortDir('asc'); }
+  };
+
+  const handleCreate = (e: FormEvent) => {
+    e.preventDefault();
+    if (!form.title.trim()) {
+      setFormError('Inspection title is required.');
+      return;
+    }
+    createMutation.mutate();
+  };
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Digital Inspections</h1>
+          <p className="page-subtitle">Lifecycle: Draft → In Progress → Submitted → Under Review → Approved</p>
+        </div>
+        {canCreate && (
+          <button type="button" className="btn btn-primary" onClick={() => setModalOpen(true)}>
+            <Plus size={14} aria-hidden="true" /> New Inspection
+          </button>
+        )}
+      </div>
+
+      <div className="panel">
+        <div className="toolbar">
+          <div className="toolbar-group">
+            <div className="search-input">
+              <Search size={14} aria-hidden="true" />
+              <input type="search" placeholder="Search number, title, facility..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+            </div>
+            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
+              <option value="">All Facilities</option>
+              {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
+            </select>
+            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+              <option value="">All Statuses</option>
+              {STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {isLoading && <LoadingState />}
+        {error && <div className="panel-body"><ErrorBanner error={error} onRetry={() => void refetch()} /></div>}
+        {data && data.items.length === 0 && <EmptyState title="No inspections found" description="Create a new inspection or adjust filters." />}
+
+        {data && data.items.length > 0 && (
+          <>
+            <div className="table-wrapper" tabIndex={0} role="region" aria-label="Inspections table">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <SortableTh label="Number" sortKey="number" activeSortBy={sortBy} activeSortDir={sortDir} onSort={handleSort} />
+                    <SortableTh label="Title" sortKey="title" activeSortBy={sortBy} activeSortDir={sortDir} onSort={handleSort} />
+                    <th scope="col">Facility</th>
+                    <th scope="col">Type</th>
+                    <SortableTh label="Scheduled" sortKey="scheduled" activeSortBy={sortBy} activeSortDir={sortDir} onSort={handleSort} />
+                    <th scope="col">Inspector</th>
+                    <SortableTh label="Status" sortKey="status" activeSortBy={sortBy} activeSortDir={sortDir} onSort={handleSort} />
+                    <th scope="col" className="table-align-right">Failed</th>
+                    <th scope="col" className="table-align-right">Findings</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((i) => (
+                    <tr key={i.id}>
+                      <td className="mono">{i.inspectionNumber}</td>
+                      <td><Link to={`/inspections/${i.id}`} style={{ fontWeight: 600 }}>{i.title}</Link></td>
+                      <td>{i.facilityCode}</td>
+                      <td>{formatEnum(i.type)}</td>
+                      <td className="tabular">{formatDate(i.scheduledDate)}</td>
+                      <td>{i.leadInspectorName}</td>
+                      <td><span className={inspectionBadgeClass(i.status)}>{formatEnum(i.status)}</span></td>
+                      <td className="table-align-right tabular">{i.failedItemCount > 0 ? <span className="badge badge-critical">{i.failedItemCount}</span> : '0'}</td>
+                      <td className="table-align-right tabular">{i.findingsCount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination page={data.page} pageSize={data.pageSize} totalCount={data.totalCount} onPageChange={setPage} />
+          </>
+        )}
+      </div>
+
+      <ModalDialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Schedule Digital Inspection"
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" form="create-insp-form" className="btn btn-primary" disabled={createMutation.isPending}>Create Inspection</button>
+          </>
+        }
+      >
+        {formError && <div className="alert alert-error">{formError}</div>}
+        <form id="create-insp-form" onSubmit={handleCreate} className="form-grid" noValidate>
+          <div className="field full">
+            <label htmlFor="ins-fac">Facility *</label>
+            <select id="ins-fac" value={form.facilityId || facilities?.[0]?.id || ''} onChange={(e) => setForm({ ...form, facilityId: e.target.value })}>
+              {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
+            </select>
+          </div>
+          <div className="field full">
+            <label htmlFor="ins-title">Inspection Title *</label>
+            <input id="ins-title" required placeholder="e.g., Q4 Fire Protection & Switchgear Survey" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ins-type">Type</label>
+            <select id="ins-type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as InspectionType })}>
+              {TYPES.map((t) => <option key={t} value={t}>{formatEnum(t)}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ins-date">Scheduled Date</label>
+            <input id="ins-date" type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} />
+          </div>
+          <div className="field full">
+            <label htmlFor="ins-scope">Scope Summary</label>
+            <textarea id="ins-scope" value={form.scopeSummary} onChange={(e) => setForm({ ...form, scopeSummary: e.target.value })} />
+          </div>
+          <div className="field full" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <input
+              id="ins-chk"
+              type="checkbox"
+              style={{ width: 'auto' }}
+              checked={form.populateDefaultChecklist}
+              onChange={(e) => setForm({ ...form, populateDefaultChecklist: e.target.checked })}
+            />
+            <label htmlFor="ins-chk" style={{ fontWeight: 400 }}>
+              Auto-populate standard industrial loss-prevention checklist items for this inspection type
+            </label>
+          </div>
+        </form>
+      </ModalDialog>
+    </div>
+  );
+}
