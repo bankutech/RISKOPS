@@ -47,9 +47,10 @@ export function OverviewPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['dashboard', facilityId, dateRange],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       apiRequest<DashboardDto>(
         `/api/v1/analytics/dashboard${buildQuery({ facilityId: facilityId || undefined, fromUtc })}`,
+        { signal },
       ),
   });
 
