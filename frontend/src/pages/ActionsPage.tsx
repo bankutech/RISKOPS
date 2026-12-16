@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Download, Search } from 'lucide-react';
 import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
 import { EmptyState, ErrorBanner, LoadingState, Pagination, SortableTh } from '../components/UiPrimitives';
+import { useToast } from '../components/ToastContext';
 import type { ActionPriority, CorrectiveActionStatus, CorrectiveActionSummaryDto, FacilityOptionDto, PagedResult } from '../types/api';
 import { actionBadgeClass, formatDate, formatEnum, priorityBadgeClass, riskBadgeClass } from '../utils/format';
 import { useDebouncedValue } from '../utils/hooks';
@@ -13,6 +14,7 @@ const PRIORITIES: ActionPriority[] = ['Critical', 'High', 'Medium', 'Low'];
 
 export function ActionsPage() {
   const [searchParams] = useSearchParams();
+  const { notify } = useToast();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
@@ -53,24 +55,24 @@ export function ActionsPage() {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              void downloadAuthorizedFile(
+            onClick={() => {
+              downloadAuthorizedFile(
                 `/api/v1/actions/export/csv${buildQuery({ facilityId, status, overdueOnly: overdueOnly || undefined })}`,
                 'riskops-corrective-actions.csv',
-              )
-            }
+              ).catch((err) => notify(err instanceof Error ? err.message : 'CSV export failed.', 'error'));
+            }}
           >
             <Download size={14} aria-hidden="true" /> Export CSV
           </button>
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              void downloadAuthorizedFile(
+            onClick={() => {
+              downloadAuthorizedFile(
                 `/api/v1/reports/corrective-actions${buildQuery({ facilityId, overdueOnly })}`,
                 overdueOnly ? 'riskops-overdue-actions.pdf' : 'riskops-corrective-actions.pdf',
-              )
-            }
+              ).catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
+            }}
           >
             <Download size={14} aria-hidden="true" /> Export PDF
           </button>
@@ -82,7 +84,7 @@ export function ActionsPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" placeholder="Search action, risk code, title..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search corrective actions" placeholder="Search action, risk code, title..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
             </div>
             <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
               <option value="">All Facilities</option>

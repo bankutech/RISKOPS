@@ -150,7 +150,7 @@ RISKOPS/
 │   └── RiskOps.Api/                # /api/v1 controllers, middleware, OpenAPI + Swagger UI, health checks
 ├── tests/
 │   ├── RiskOps.Tests.Unit/         # 52 xUnit tests (scoring, workflows, uploads, CSV, code helpers)
-│   └── RiskOps.Tests.Integration/  # 8 WebApplicationFactory tests (auth, tenants, RBAC, vertical slice, PDF, audit)
+│   └── RiskOps.Tests.Integration/  # 12 WebApplicationFactory tests (auth, tenants, RBAC, vertical slice, PDF, audit, headers, concurrency)
 ├── frontend/
 │   ├── src/api/                    # Typed fetch client (in-memory JWT + silent refresh)
 │   ├── src/auth/                   # AuthContext & role helpers
@@ -252,10 +252,10 @@ npm test
 
 | Suite / Check | Last Verified Result |
 |---|---|
-| `RiskOps.Tests.Unit` (xUnit) | **52 / 52 passed** (`1 s`) |
-| `RiskOps.Tests.Integration` (xUnit + `WebApplicationFactory`) | **8 / 8 passed** (`21 s`) |
-| `frontend` Vitest + React Testing Library | **7 / 7 passed** (`2.69 s`) |
-| `frontend` `tsc -b && vite build` | **0 errors** (`3.93 s`, entry JS `250.33 kB`) |
+| `RiskOps.Tests.Unit` (xUnit) | **52 / 52 passed** (`2 s`) |
+| `RiskOps.Tests.Integration` (xUnit + `WebApplicationFactory`) | **12 / 12 passed** (`11 s`) |
+| `frontend` Vitest + React Testing Library | **7 / 7 passed** (`2.99 s`) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`4.42 s`, entry JS `251.22 kB`) |
 | NuGet transitive vulnerability audit | **0 vulnerable packages** across all 6 projects |
 | SQL Server EF Core migrations & idempotent scripts | `001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `full_idempotent.sql` generated & inspected |
 

@@ -43,17 +43,23 @@ public sealed class SecurityHeadersMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var headers = context.Response.Headers;
-        headers["X-Content-Type-Options"] = "nosniff";
-        headers["X-Frame-Options"] = "DENY";
-        headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-        headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
-
-        // Skip strict CSP on Swagger UI so its inline styles/scripts render properly in Development
-        if (!context.Request.Path.StartsWithSegments("/swagger"))
+        // Register via OnStarting so ExceptionHandler's Response.Clear() cannot strip security headers on 4xx/5xx responses.
+        context.Response.OnStarting(() =>
         {
-            headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
-        }
+            var headers = context.Response.Headers;
+            headers["X-Content-Type-Options"] = "nosniff";
+            headers["X-Frame-Options"] = "DENY";
+            headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+            headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()";
+
+            // Skip strict CSP on Swagger UI so its inline styles/scripts render properly in Development
+            if (!context.Request.Path.StartsWithSegments("/swagger"))
+            {
+                headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+            }
+
+            return Task.CompletedTask;
+        });
 
         await _next(context);
     }

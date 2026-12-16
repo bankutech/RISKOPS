@@ -4,12 +4,14 @@ import { ArrowLeft, Download } from 'lucide-react';
 import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { AttachmentPanel, ErrorBanner, LoadingState } from '../components/UiPrimitives';
+import { useToast } from '../components/ToastContext';
 import type { FacilityOverviewDto } from '../types/api';
 import { formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
 
 export function FacilityDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { isReadOnlyManagement } = useAuth();
+  const { notify } = useToast();
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['facility-overview', id],
@@ -39,12 +41,12 @@ export function FacilityDetailPage() {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              void downloadAuthorizedFile(
+            onClick={() => {
+              downloadAuthorizedFile(
                 `/api/v1/reports/facility-risk${buildQuery({ facilityId: facility.id })}`,
                 `riskops-${facility.code.toLowerCase()}-risk-report.pdf`,
-              )
-            }
+              ).catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
+            }}
           >
             <Download size={14} aria-hidden="true" />
             Facility Risk PDF

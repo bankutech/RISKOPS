@@ -18,6 +18,7 @@ import { AlertTriangle, Download } from 'lucide-react';
 import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
 import type { DashboardDto, FacilityOptionDto } from '../types/api';
 import { ErrorBanner, LoadingState, RiskMatrix } from '../components/UiPrimitives';
+import { useToast } from '../components/ToastContext';
 import { formatDate, formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
 
 const LEVEL_COLORS: Record<string, string> = {
@@ -29,6 +30,7 @@ const LEVEL_COLORS: Record<string, string> = {
 
 export function OverviewPage() {
   const navigate = useNavigate();
+  const { notify } = useToast();
   const [facilityId, setFacilityId] = useState('');
   const [dateRange, setDateRange] = useState<'all' | '30d' | '90d' | '180d'>('all');
 
@@ -88,12 +90,12 @@ export function OverviewPage() {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              void downloadAuthorizedFile(
+            onClick={() => {
+              downloadAuthorizedFile(
                 `/api/v1/reports/executive-summary${buildQuery({ fromUtc })}`,
                 'riskops-executive-summary.pdf',
-              )
-            }
+              ).catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
+            }}
           >
             <Download size={14} aria-hidden="true" />
             Executive PDF

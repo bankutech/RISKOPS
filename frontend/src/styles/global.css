@@ -59,7 +59,23 @@ a:hover {
 .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) 1fr;
-  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 1000;
+  background: var(--accent);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 8px;
 }
 
 .sidebar {
@@ -70,7 +86,7 @@ a:hover {
   flex-direction: column;
   position: sticky;
   top: 0;
-  height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
 }
 
@@ -859,7 +875,7 @@ dialog.mobile-nav-dialog .sidebar {
 
 /* Login Screen */
 .login-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   grid-template-columns: minmax(320px, 1.1fr) minmax(360px, 0.9fr);
   background: var(--bg-canvas);
@@ -1029,5 +1045,14 @@ dialog.mobile-nav-dialog .sidebar {
   }
   .search-input input {
     min-width: 160px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

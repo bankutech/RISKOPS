@@ -8,6 +8,7 @@ namespace RiskOps.Api.Controllers;
 [ApiController]
 [Route("api/v1/reports")]
 [Authorize]
+[Microsoft.AspNetCore.Http.Timeouts.RequestTimeout("reports")]
 public sealed class ReportsController : ControllerBase
 {
     private readonly IReportService _reports;

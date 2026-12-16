@@ -46,7 +46,7 @@ export function AuditLogsPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" placeholder="Search action, user email, entity ID..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search audit logs" placeholder="Search action, user email, entity ID..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
             </div>
             <select className="filter-select" aria-label="Filter by entity type" value={entityType} onChange={(e) => { setEntityType(e.target.value); setPage(1); }}>
               <option value="">All Entities</option>

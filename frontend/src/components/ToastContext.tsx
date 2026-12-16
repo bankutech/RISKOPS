@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 interface Toast {
@@ -15,15 +15,31 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const nextIdRef = useRef(1);
+  const timersRef = useRef<Map<number, number>>(new Map());
 
   const dismiss = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  useEffect(() => {
+    const activeTimers = timersRef.current;
+    return () => {
+      activeTimers.forEach((timer) => window.clearTimeout(timer));
+      activeTimers.clear();
+    };
+  }, []);
+
   const notify = useCallback((message: string, variant: Toast['variant'] = 'info') => {
-    const id = Date.now() + Math.floor(Math.random() * 1000);
+    const id = nextIdRef.current++;
     setToasts((prev) => [...prev.slice(-3), { id, message, variant }]);
-    window.setTimeout(() => dismiss(id), 4500);
+    const timer = window.setTimeout(() => dismiss(id), 4500);
+    timersRef.current.set(id, timer);
   }, [dismiss]);
 
   return (

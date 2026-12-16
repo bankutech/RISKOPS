@@ -127,6 +127,7 @@ export function FacilitiesPage() {
               <Search size={14} aria-hidden="true" />
               <input
                 type="search"
+                aria-label="Search facilities"
                 placeholder="Search code, name, city..."
                 value={search}
                 onChange={(e) => {

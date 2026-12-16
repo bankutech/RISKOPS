@@ -134,6 +134,7 @@ export function AssetsPage() {
               <Search size={14} aria-hidden="true" />
               <input
                 type="search"
+                aria-label="Search assets"
                 placeholder="Search tag, name, manufacturer..."
                 value={search}
                 onChange={(e) => { setSearch(e.target.value); setPage(1); }}

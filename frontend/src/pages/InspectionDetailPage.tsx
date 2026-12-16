@@ -158,7 +158,10 @@ export function InspectionDetailPage() {
           <button
             type="button"
             className="btn"
-            onClick={() => void downloadAuthorizedFile(`/api/v1/reports/inspections/${data.id}`, `${data.inspectionNumber}.pdf`)}
+            onClick={() => {
+              downloadAuthorizedFile(`/api/v1/reports/inspections/${data.id}`, `${data.inspectionNumber}.pdf`)
+                .catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
+            }}
           >
             <Download size={14} aria-hidden="true" /> Export PDF
           </button>
@@ -428,6 +431,7 @@ function ChecklistRow({
         {editable ? (
           <input
             type="text"
+            aria-label={`Observation notes for item ${index}`}
             value={notes}
             placeholder="Add observation..."
             onChange={(e) => setNotes(e.target.value)}

@@ -357,7 +357,10 @@ export function AttachmentPanel({ entityType, entityId, canUpload }: AttachmentP
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => void downloadAuthorizedFile(`/api/v1/attachments/${att.id}/download`, att.originalFileName)}
+                    onClick={() => {
+                      downloadAuthorizedFile(`/api/v1/attachments/${att.id}/download`, att.originalFileName)
+                        .catch((err) => notify(err instanceof Error ? err.message : 'Download failed.', 'error'));
+                    }}
                   >
                     <Download size={13} aria-hidden="true" />
                     Download

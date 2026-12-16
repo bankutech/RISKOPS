@@ -86,6 +86,23 @@ async function parseError(res: Response): Promise<ApiError> {
   }
 }
 
+function createTimeoutSignal(ms: number, upstream?: AbortSignal | null): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(new DOMException('Request timed out.', 'TimeoutError')), ms);
+  const onAbort = () => controller.abort(upstream?.reason);
+  if (upstream) {
+    if (upstream.aborted) controller.abort(upstream.reason);
+    else upstream.addEventListener('abort', onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      upstream?.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -99,11 +116,18 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  const { signal, cleanup } = createTimeoutSignal(30_000, options.signal);
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...options,
+      headers,
+      signal,
+      credentials: 'include',
+    });
+  } finally {
+    cleanup();
+  }
 
   if (res.status === 401 && retryOn401 && !path.startsWith('/api/v1/auth/login') && !path.startsWith('/api/v1/auth/refresh')) {
     const newToken = await getRefreshedTokenSingleton();
@@ -128,12 +152,21 @@ export async function downloadAuthorizedFile(path: string, fallbackFilename: str
   const headers = new Headers();
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
 
-  let res = await fetch(path, { headers, credentials: 'include' });
+  const fetchWithTimeout = async () => {
+    const { signal, cleanup } = createTimeoutSignal(60_000);
+    try {
+      return await fetch(path, { headers, signal, credentials: 'include' });
+    } finally {
+      cleanup();
+    }
+  };
+
+  let res = await fetchWithTimeout();
   if (res.status === 401) {
     const newToken = await getRefreshedTokenSingleton();
     if (newToken) {
       headers.set('Authorization', `Bearer ${newToken}`);
-      res = await fetch(path, { headers, credentials: 'include' });
+      res = await fetchWithTimeout();
     } else {
       onSessionLost?.();
     }

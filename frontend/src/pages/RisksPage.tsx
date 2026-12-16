@@ -129,12 +129,12 @@ export function RisksPage() {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              void downloadAuthorizedFile(
+            onClick={() => {
+              downloadAuthorizedFile(
                 `/api/v1/risks/export/csv${buildQuery({ facilityId, level, category, status, search })}`,
                 'riskops-risk-register.csv',
-              )
-            }
+              ).catch((err) => notify(err instanceof Error ? err.message : 'CSV export failed.', 'error'));
+            }}
           >
             <Download size={14} aria-hidden="true" /> Export CSV
           </button>
@@ -158,7 +158,7 @@ export function RisksPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" placeholder="Search code, title, description..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search risk findings" placeholder="Search code, title, description..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
             </div>
             <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
               <option value="">All Facilities</option>

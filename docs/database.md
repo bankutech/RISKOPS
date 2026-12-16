@@ -48,3 +48,7 @@ erDiagram
    - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, and `(OrganizationId, OccurredAt)`.
 5. **UTC Timestamps:** Every `datetime2` timestamp is normalized and stored in UTC.
 6. **Multi-Tenant Query Filters:** Every tenant entity defines an EF Core global query filter on `OrganizationId == CurrentOrgId` (fails closed to empty GUID when unauthenticated).
+7. **Data Retention & Privacy Governance:**
+   - `RefreshTokens`: automatically pruned by `OverdueEscalationBackgroundService` once expired or revoked for >30 days (stores SHA-256 hashes only, never raw tokens).
+   - `AuditLogs`: immutable by design; captures `UserEmail`, `IpAddress`, and sanitized before/after JSON (passwords/tokens redacted by `AuditService`). Before regulated GDPR/DPDP production deployment, configure an organization-specific retention/archival and IP-anonymization policy (and user de-identification rather than hard delete to preserve audit integrity).
+   - User offboarding: accounts are soft-deactivated (`IsActive = false`) and all active refresh tokens are revoked immediately rather than hard-deleting historical inspectors/actors.

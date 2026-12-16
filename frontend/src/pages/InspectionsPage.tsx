@@ -108,7 +108,7 @@ export function InspectionsPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" placeholder="Search number, title, facility..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search inspections" placeholder="Search number, title, facility..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
             </div>
             <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
               <option value="">All Facilities</option>

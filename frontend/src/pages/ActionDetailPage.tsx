@@ -187,6 +187,7 @@ export function ActionDetailPage() {
             {canWork && (
               <form onSubmit={submitComment} style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                 <textarea
+                  aria-label="Add comment or technical note"
                   value={commentBody}
                   placeholder="Add an update or technical observation..."
                   onChange={(e) => setCommentBody(e.target.value)}

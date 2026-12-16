@@ -95,6 +95,28 @@ builder.Services.AddCors(options =>
     });
 });
 
+// Request timeouts prevent hung connections from exhausting App Service thread pool workers.
+builder.Services.AddRequestTimeouts(options =>
+{
+    options.DefaultPolicy = new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutPolicy
+    {
+        Timeout = TimeSpan.FromSeconds(30)
+    };
+    options.AddPolicy("reports", TimeSpan.FromSeconds(60));
+});
+
+// Opt-in reverse-proxy forwarded headers (enable behind Azure App Service / trusted LB only,
+// avoiding spoofable X-Forwarded-For bypass of per-IP rate limiting when exposed directly).
+if (builder.Configuration.GetValue<bool>("ReverseProxy:Enabled"))
+{
+    builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+                                   | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+    });
+}
+
 // Per-client partitioned rate limiting on auth (by IP) and file uploads (by authenticated user or IP)
 // so one abusive client cannot exhaust the global bucket and lock out other users.
 builder.Services.AddRateLimiter(options =>
@@ -160,9 +182,15 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+if (builder.Configuration.GetValue<bool>("ReverseProxy:Enabled"))
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseExceptionHandler();
+app.UseRequestTimeouts();
 
 if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("OpenApi:Enabled"))
 {

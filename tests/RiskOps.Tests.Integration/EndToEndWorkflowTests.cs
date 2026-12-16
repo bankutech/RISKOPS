@@ -335,4 +335,80 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.False(verifyDb.RefreshTokens.Any(t => t.TokenHash == staleToken.TokenHash));
         Assert.True(verifyDb.RefreshTokens.Any(t => t.TokenHash == activeToken.TokenHash));
     }
+
+    [Fact]
+    public async Task SecurityHeadersAndProblemDetails_MatchApiContractsWithoutLeakingStacks()
+    {
+        var (client, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _ = client;
+
+        var missing = await client.GetAsync($"/api/v1/facilities/{Guid.NewGuid()}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.True(missing.Headers.Contains("X-Correlation-Id"));
+        Assert.Equal("nosniff", missing.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("DENY", missing.Headers.GetValues("X-Frame-Options").Single());
+        Assert.True(missing.Headers.Contains("Referrer-Policy"));
+
+        var body = await missing.Content.ReadAsStringAsync();
+        Assert.Contains("not_found", body);
+        Assert.Contains("correlationId", body);
+        Assert.DoesNotContain("StackTrace", body);
+        Assert.DoesNotContain("RiskOps.Api.Controllers", body);
+    }
+
+    [Fact]
+    public async Task StaleRowVersion_Returns409ConflictOnFacilityUpdate()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _ = adminClient;
+
+        var facs = await adminClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=5", JsonOpts);
+        Assert.NotNull(facs);
+        var fac = facs.Items[0];
+
+        var staleToken = Convert.ToBase64String(Guid.NewGuid().ToByteArray());
+        var conflictResp = await adminClient.PutAsJsonAsync($"/api/v1/facilities/{fac.Id}", new UpdateFacilityRequest(
+            fac.Name, fac.Type, fac.Status, fac.AddressLine, fac.City, fac.StateProvince,
+            fac.Country, fac.PostalCode, fac.FloorAreaSqMeters, fac.YearBuilt, fac.OccupantCount,
+            fac.PrimaryOperations, fac.Notes, null, staleToken));
+        Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvalidRiskFactorsAndScoringConfigGap_Return400ValidationProblem()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _1 = adminClient;
+        using var _2 = engClient;
+
+        var facs = await engClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+
+        var badRisk = await engClient.PostAsJsonAsync("/api/v1/risks", new CreateRiskFindingRequest(
+            facs.Items[0].Id, null, null, null, "Bad Factor", "Out of bounds",
+            RiskCategory.FireProtection, 6, 3, "Invalid likelihood", null, "None"));
+        Assert.Equal(HttpStatusCode.BadRequest, badRisk.StatusCode);
+
+        var badConfig = await adminClient.PutAsJsonAsync("/api/v1/admin/scoring-configs",
+            new UpdateRiskScoringConfigRequest(4, 9, 15, 18, 90, 60, 30, 7, "Has gap 16-17"));
+        Assert.Equal(HttpStatusCode.BadRequest, badConfig.StatusCode);
+    }
+
+    [Fact]
+    public async Task MaintenanceEngineer_CannotVerifyOwnAction()
+    {
+        var (maintClient, maintAuth) = await LoginAsync("maintenance@apexindustrial.demo");
+        using var _ = maintClient;
+
+        var actions = await maintClient.GetFromJsonAsync<PagedResult<CorrectiveActionSummaryDto>>("/api/v1/actions?pageSize=20", JsonOpts);
+        Assert.NotNull(actions);
+        Assert.All(actions.Items, a => Assert.Equal(maintAuth.User.Id, a.AssignedToUserId));
+
+        if (actions.Items.Count > 0)
+        {
+            var verifyResp = await maintClient.PostAsJsonAsync($"/api/v1/actions/{actions.Items[0].Id}/verify", new VerifyActionRequest("Self approve"));
+            Assert.Equal(HttpStatusCode.Forbidden, verifyResp.StatusCode);
+        }
+    }
 }
