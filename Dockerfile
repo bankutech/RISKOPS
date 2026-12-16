@@ -15,16 +15,22 @@ RUN dotnet publish src/RiskOps.Api/RiskOps.Api.csproj -c Release -o /app/publish
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-# Create non-root user and writable uploads directory for local-storage containers
-RUN groupadd -r riskops && useradd -r -g riskops riskops && mkdir -p /app/uploads && chown -R riskops:riskops /app
+# Install curl for container HEALTHCHECK and fontconfig/freetype libraries required by QuestPDF/Skia on Linux.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl libfontconfig1 libfreetype6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r riskops && useradd -r -g riskops -d /app -s /usr/sbin/nologin riskops \
+    && mkdir -p /app/uploads && chown -R riskops:riskops /app
+
+COPY --from=build --chown=riskops:riskops /app/publish .
 USER riskops
 
-COPY --from=build /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080
 ENV ASPNETCORE_ENVIRONMENT=Production
+ENV DOTNET_EnableDiagnostics=0
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -f http://localhost:8080/health/live || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8080/health/live || exit 1
 
 ENTRYPOINT ["dotnet", "RiskOps.Api.dll"]

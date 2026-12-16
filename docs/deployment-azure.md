@@ -8,7 +8,7 @@
 
 | Component | Azure Service | Purpose |
 |---|---|---|
-| Frontend SPA | **Azure Static Web Apps** (Free/Standard) | Serves built React/TypeScript assets (`frontend/dist`) over HTTPS |
+| Frontend SPA | **Azure Static Web Apps** (Standard for Linked Backend) | Serves built React/TypeScript assets (`frontend/dist`) over HTTPS with `staticwebapp.config.json` security headers and proxies `/api/*` same-origin |
 | Backend API | **Azure App Service** (Linux, `.NET 10`) | Runs `RiskOps.Api` with health probe at `/health/ready` |
 | Database | **Azure SQL Database** | Relational storage with EF Core migrations (`infra/sql/full_idempotent.sql`) |
 | Attachments | **Azure Blob Storage** | Private container (`publicAccess: None`, `allowSharedKeyAccess: false`), RBAC via Managed Identity |
@@ -57,9 +57,20 @@ See `.env.example` for the full list. Key production settings:
 - **`/health/ready` returns 503:** Verify Azure SQL firewall rules allow App Service outbound IPs and `ConnectionStrings__DefaultConnection` is valid.
 - **API refuses to start with `Jwt:SigningKey` error:** Fail-fast guard intentionally prevents launching without a >= 32-character signing key.
 - **Attachments return 404 after App Service restart:** Confirm `Storage__Provider=AzureBlob` in production (local disk storage is ephemeral across container restarts).
-- **401 loop on frontend refresh:** Ensure `Cors__AllowedOrigins` matches the frontend origin exactly and reverse-proxy/same-origin routing preserves the `riskops_refresh` cookie.
+- **401 loop on frontend refresh:** Ensure `Cors__AllowedOrigins` matches the frontend origin exactly and reverse-proxy/same-origin routing (Azure Static Web Apps Linked Backend forwarding `/api/*` → App Service) preserves the `riskops_refresh` `SameSite=Strict` cookie.
 
-## 5. Local Development on Windows 11 ARM64
+## 5. Production Runbook: Backup, Recovery, Alerts & Rollback
+
+| Operational Area | Configuration / Procedure |
+|---|---|
+| **Database Backups & Recovery** | Azure SQL Database enables Transparent Data Encryption (TDE) and automated Point-in-Time Restore (PITR; 7 days on Basic, up to 35 days on Standard/GP). Test restore quarterly into a non-production database. |
+| **Application Rollback** | Deploy backend via App Service **Deployment Slots** (Standard S1+ tier) or keep previous Docker image tag (`riskops-api:<sha>`). Migrations use additive, idempotent T-SQL (`infra/sql/*.sql`); roll back code first before considering destructive schema drops. |
+| **Monitoring & Alerts** | Enable Application Insights alerts for: (1) HTTP 5xx rate > 1% over 5 min, (2) `/health/ready` failure > 2 consecutive checks, (3) P95 API latency > 1,500 ms, (4) SQL DTU/CPU > 80% over 10 min, (5) HTTP 429 spike on `/api/v1/auth/*` (possible brute-force). |
+| **Secret Rotation** | Rotate `jwt-signing-key` and SQL credentials in **Azure Key Vault** (new secret version), restart App Service (or wait for automatic Key Vault reference refresh). Rotating `jwt-signing-key` invalidates existing 15-minute access tokens; users silently refresh or re-login. |
+| **File Attachment Security** | Storage uses `allowSharedKeyAccess: false`, `publicAccess: None`, TLS 1.2+, and Managed Identity (`Storage Blob Data Contributor`). Configure Blob soft delete (14+ days) for accidental deletion recovery. |
+| **Demo Data Guard** | `Seed__Enabled=false` and `Seed__AllowInProduction=false` are enforced in `appsettings.Production.json` and guarded in `Program.cs` startup (refuses to seed demo accounts in Production). `LoginPage` hides sample demo account emails unless `VITE_SHOW_DEMO_ACCOUNTS=true` at build time. |
+
+## 6. Local Development on Windows 11 ARM64
 
 During local environment auditing on this Windows 11 ARM64 machine:
 - Native Windows ARM64 SQL Server / LocalDB is not shipped by Microsoft.

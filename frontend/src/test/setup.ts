@@ -1,4 +1,4 @@
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 
 // Polyfill native <dialog> methods for jsdom unit tests
 if (typeof HTMLDialogElement !== 'undefined') {

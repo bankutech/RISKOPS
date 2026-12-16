@@ -582,4 +582,22 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.False(verifyDb.IdempotencyRecords.IgnoreQueryFilters().Any(r => r.IdempotencyKey == oldKey));
         Assert.True(verifyDb.IdempotencyRecords.IgnoreQueryFilters().Any(r => r.IdempotencyKey == freshKey));
     }
+
+    [Fact]
+    public async Task HealthProbes_ReturnSafeJsonWithoutSensitiveDetails()
+    {
+        using var client = _factory.CreateClient();
+        var live = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        var liveBody = await live.Content.ReadAsStringAsync();
+        Assert.Contains("\"status\":\"Healthy\"", liveBody);
+        Assert.DoesNotContain("ConnectionString", liveBody);
+        Assert.DoesNotContain("Server=", liveBody);
+
+        var ready = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var readyBody = await ready.Content.ReadAsStringAsync();
+        Assert.Contains("\"name\":\"database\"", readyBody);
+        Assert.DoesNotContain("Password", readyBody);
+    }
 }

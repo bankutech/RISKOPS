@@ -132,7 +132,7 @@ All permissions are enforced on the backend via ASP.NET Core Identity roles, ten
 - **Indexed Code Generation & Background Maintenance:** Prefix `ORDER BY DESC LIMIT 1` sequence lookups replace full-table scans; targeted composite indexes (`002_AddPerformanceIndexes.sql`) cover overdue escalation sweeps and >30-day expired `RefreshTokens` `ExecuteDeleteAsync` pruning.
 - **Concurrent Code-Gen Retry & Optional Idempotency:** `SaveWithUniqueCodeRetryAsync` retries up to 3 attempts on unique-index code collisions across Facilities, Assets, Inspections, Risks, and Actions; critical `POST` endpoints (`/inspections`, `/risks`, `/actions`) accept an optional `Idempotency-Key` header (`<= 128` chars) backed by SQL `IdempotencyRecords` (24h retention pruned by `OverdueEscalationBackgroundService`).
 - **Bounded Memory & Concurrency:** `SemaphoreSlim(3, 3)` gates concurrent native Skia PDF renders with a 10-second wait timeout (returns HTTP `503` + `Retry-After: 5` instead of hanging); CSV exports capped at `5,000` rows with truncation metadata.
-- **Measured Frontend Code Splitting:** Converting 15 authenticated routes to `React.lazy` + `Suspense` reduced the Vite entry bundle from **`381.33 kB` (`100.01 kB` gzip)** to **`254.59 kB` (`78.53 kB` gzip)** (**−33.2%**), and kept the **`407.45 kB` Recharts chunk** strictly off `/login` and all non-chart CRUD routes. All 6 search inputs use `useDebouncedValue` (250 ms) with React Query `AbortSignal` cancellation; `AttachmentPanel` cancels stale requests with `AbortController`.
+- **Measured Frontend Code Splitting:** Converting 15 authenticated routes to `React.lazy` + `Suspense` reduced the Vite entry bundle from **`381.33 kB` (`100.01 kB` gzip)** to **`253.27 kB` (`78.17 kB` gzip)** (**−33.6%**), and kept the **`407.45 kB` Recharts chunk** strictly off `/login` and all non-chart CRUD routes. All 6 search inputs use `useDebouncedValue` (250 ms) with React Query `AbortSignal` cancellation; `AttachmentPanel` cancels stale requests with `AbortController`.
 
 ### Accessibility & UI Craft
 - Calm enterprise design system (dark slate-graphite navigation rail, neutral light content surfaces, crisp hairline borders, tabular numerals).
@@ -152,7 +152,7 @@ RISKOPS/
 │   └── RiskOps.Api/                # /api/v1 controllers, middleware, OpenAPI + Swagger UI, health checks
 ├── tests/
 │   ├── RiskOps.Tests.Unit/         # 52 xUnit tests (scoring, workflows, uploads, CSV, code helpers)
-│   └── RiskOps.Tests.Integration/  # 17 WebApplicationFactory tests (auth, pw-change, tenants, RBAC, vertical slice, idempotency, OpenAPI, PDF, audit, concurrency)
+│   └── RiskOps.Tests.Integration/  # 18 WebApplicationFactory tests (auth, pw-change, tenants, RBAC, vertical slice, idempotency, OpenAPI, health, PDF, audit, concurrency)
 ├── frontend/
 │   ├── src/api/                    # Typed fetch client (in-memory JWT + silent refresh)
 │   ├── src/auth/                   # AuthContext & role helpers
@@ -234,7 +234,7 @@ When `Seed:Enabled=true` and `Seed:DemoUserPassword` is set in user secrets, sta
 | `executive@apexindustrial.demo` | Management | Read-only executive dashboards & reports |
 | `admin@meridianlogistics.demo` | Administrator | Isolated Meridian tenant (cannot read Apex data) |
 
-*(All demo accounts share the password you configure locally via `Seed:DemoUserPassword`.)*
+- *(All demo accounts share the password you configure locally via `Seed:DemoUserPassword`. In local Vite dev, set `VITE_SHOW_DEMO_ACCOUNTS=true` in `frontend/.env.development` to show the login prefill helper; production builds exclude it by default.)*
 
 ---
 
@@ -255,11 +255,12 @@ npm test
 
 | Suite / Check | Last Verified Result |
 |---|---|
-| `RiskOps.Tests.Unit` (xUnit) | **52 / 52 passed** (`633 ms`) |
-| `RiskOps.Tests.Integration` (xUnit + `WebApplicationFactory`) | **17 / 17 passed** (`26 s`) |
-| `frontend` Vitest + React Testing Library | **10 / 10 passed** (`8.80 s`) |
-| `frontend` `tsc -b && vite build` | **0 errors** (`11.18 s`, entry JS `254.59 kB` / `78.53 kB` gzip) |
-| NuGet transitive vulnerability audit | **0 vulnerable packages** across all 6 projects |
+| `RiskOps.Tests.Unit` (xUnit, Release) | **52 / 52 passed** (`3 s`) |
+| `RiskOps.Tests.Integration` (xUnit, Release + `WebApplicationFactory`) | **18 / 18 passed** (`51 s`) |
+| `dotnet build -c Release` & `dotnet publish` | **0 warnings, 0 errors** (`10.59 s`) |
+| `frontend` Vitest `v5.1.2` + React Testing Library | **10 / 10 passed** (`4.97 s`) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`5.38 s`, entry JS `253.27 kB` / `78.17 kB` gzip, demo hints excluded) |
+| Dependency vulnerability audits (NuGet + `npm audit`) | **0 NuGet CVEs · 0 npm vulnerabilities** |
 | SQL Server EF Core migrations & idempotent scripts | `001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `003_AddIdempotencyRecords.sql`, `full_idempotent.sql` generated & inspected |
 
 > **Honest Verification Scope:** On the Windows 11 ARM64 development host used to build this repository, no live SQL Server engine was running. Integration tests execute against an isolated **SQLite in-memory** database strictly inside `RiskOpsWebAppFactory` (the runtime API supports **SQL Server exclusively**). Live `dotnet ef database update`, `/health/ready`, SQL Server execution plans, interactive browser screenshots, and live Azure deployment have **not** been executed yet. See [docs/testing.md](docs/testing.md).

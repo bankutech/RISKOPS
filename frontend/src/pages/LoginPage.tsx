@@ -110,28 +110,30 @@ export function LoginPage() {
             </button>
           </form>
 
-          <details style={{ marginTop: 22, fontSize: 12, color: 'var(--text-secondary)', borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 500, color: 'var(--text-primary)' }}>
-              Sample Demo Accounts (click to prefill email)
-            </summary>
-            <p style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
-              Seeded demo accounts use the password configured in your local <code>Seed:DemoUserPassword</code> user secret (never hardcoded here).
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
-              {DEMO_ACCOUNTS.map((acct) => (
-                <button
-                  key={acct.email}
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ justifyContent: 'space-between', fontSize: 11.5 }}
-                  onClick={() => setEmail(acct.email)}
-                >
-                  <span>{acct.role}</span>
-                  <span className="mono" style={{ color: 'var(--text-muted)' }}>{acct.email}</span>
-                </button>
-              ))}
-            </div>
-          </details>
+          {import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true' && (
+            <details style={{ marginTop: 22, fontSize: 12, color: 'var(--text-secondary)', borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 500, color: 'var(--text-primary)' }}>
+                Sample Demo Accounts (click to prefill email)
+              </summary>
+              <p style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                Seeded demo accounts use the password configured in your local <code>Seed:DemoUserPassword</code> user secret (never hardcoded here).
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }}>
+                {DEMO_ACCOUNTS.map((acct) => (
+                  <button
+                    key={acct.email}
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ justifyContent: 'space-between', fontSize: 11.5 }}
+                    onClick={() => setEmail(acct.email)}
+                  >
+                    <span>{acct.role}</span>
+                    <span className="mono" style={{ color: 'var(--text-muted)' }}>{acct.email}</span>
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       </div>
     </div>

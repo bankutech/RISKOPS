@@ -22,6 +22,13 @@ param sqlAdminPassword string
 @description('JWT signing key (min 32 random characters; stored in Key Vault, never inline in App Service settings).')
 param jwtSigningKey string
 
+@description('Static Web App SKU. Standard is required for Linked Backend (/api/* same-origin proxy for SameSite=Strict cookies).')
+@allowed([
+  'Free'
+  'Standard'
+])
+param staticWebAppSku string = 'Standard'
+
 var appServicePlanName = '${namePrefix}-asp'
 var apiAppName = '${namePrefix}-api'
 var sqlServerName = '${namePrefix}-sql'
@@ -152,8 +159,8 @@ resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
   name: swaName
   location: location
   sku: {
-    name: 'Free'
-    tier: 'Free'
+    name: staticWebAppSku
+    tier: staticWebAppSku
   }
   properties: {}
 }
@@ -167,9 +174,12 @@ resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
   properties: {
     serverFarmId: appServicePlan.id
     httpsOnly: true
+    clientAffinityEnabled: false
     siteConfig: {
       linuxFxVersion: 'DOTNETCORE|10.0'
       alwaysOn: true
+      http20Enabled: true
+      use32BitWorkerProcess: false
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
       healthCheckPath: '/health/ready'
@@ -208,6 +218,15 @@ resource blobContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
     principalId: apiApp.identity.principalId
     principalType: 'ServicePrincipal'
+  }
+}
+
+resource swaLinkedBackend 'Microsoft.Web/staticSites/linkedBackends@2023-12-01' = if (staticWebAppSku == 'Standard') {
+  parent: staticWebApp
+  name: 'riskops-api-backend'
+  properties: {
+    backendResourceId: apiApp.id
+    region: location
   }
 }
 

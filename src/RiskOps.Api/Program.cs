@@ -19,6 +19,13 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Suppress Server: Kestrel banner and bound global request body size above multipart upload cap (12 MB endpoint cap).
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.AddServerHeader = false;
+    options.Limits.MaxRequestBodySize = 15 * 1024 * 1024;
+});
+
 // Structured logging via Serilog (redacts sensitive headers/tokens by design)
 builder.Host.UseSerilog((ctx, services, cfg) => cfg
     .ReadFrom.Configuration(ctx.Configuration)
@@ -43,11 +50,16 @@ builder.Services.AddRiskOpsInfrastructure(builder.Configuration, configureDefaul
 // Authentication: JWT Bearer (short-lived access token in memory + HttpOnly refresh cookie)
 var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
 var jwtOptions = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
-if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey) || jwtOptions.SigningKey.Length < 32)
+if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey) ||
+    jwtOptions.SigningKey.Length < 32 ||
+    jwtOptions.SigningKey.Contains("REPLACE_WITH", StringComparison.OrdinalIgnoreCase) ||
+    jwtOptions.SigningKey.Contains("GENERATE_RANDOM", StringComparison.OrdinalIgnoreCase) ||
+    jwtOptions.SigningKey.Contains("CHANGEME", StringComparison.OrdinalIgnoreCase) ||
+    jwtOptions.SigningKey.Distinct().Count() < 8)
 {
     throw new InvalidOperationException(
-        "Jwt:SigningKey must be set via user-secrets, environment variable (Jwt__SigningKey), or configuration (min 32 characters). " +
-        "Run scripts/setup-dev-secrets.ps1 for local development.");
+        "Jwt:SigningKey must be a high-entropy secret (min 32 characters, non-placeholder) set via user-secrets, " +
+        "Key Vault, or environment variable (Jwt__SigningKey). Run scripts/setup-dev-secrets.ps1 for local development.");
 }
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -84,6 +96,10 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 // Strict CORS allowlist
 var corsOptions = builder.Configuration.GetSection(CorsOptions.SectionName).Get<CorsOptions>() ?? new CorsOptions();
+if (builder.Environment.IsProduction() && corsOptions.AllowedOrigins.Any(o => o.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+{
+    Log.Warning("Cors:AllowedOrigins contains an insecure http:// origin in Production. Use HTTPS origins in production.");
+}
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("RiskOpsWeb", policy =>
@@ -233,19 +249,46 @@ app.UseAuthorization();
 
 app.MapControllers();
 
+static Task WriteSafeHealthResponse(HttpContext context, HealthReport report)
+{
+    context.Response.ContentType = "application/json; charset=utf-8";
+    var payload = new
+    {
+        status = report.Status.ToString(),
+        totalDurationMs = Math.Round(report.TotalDuration.TotalMilliseconds, 1),
+        checks = report.Entries.Select(e => new
+        {
+            name = e.Key,
+            status = e.Value.Status.ToString(),
+            durationMs = Math.Round(e.Value.Duration.TotalMilliseconds, 1)
+        })
+    };
+    return context.Response.WriteAsJsonAsync(payload);
+}
+
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
-    Predicate = r => r.Tags.Contains("live")
+    Predicate = r => r.Tags.Contains("live"),
+    ResponseWriter = WriteSafeHealthResponse
 }).AllowAnonymous();
 
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
-    Predicate = r => r.Tags.Contains("ready")
+    Predicate = r => r.Tags.Contains("ready"),
+    ResponseWriter = WriteSafeHealthResponse
 }).AllowAnonymous();
 
 // Apply pending migrations & seed demo data when explicitly enabled (never run silently on prod without flag)
 var autoMigrate = builder.Configuration.GetValue<bool>("Database:AutoMigrateOnStartup");
-if (autoMigrate || builder.Configuration.GetValue<bool>("Seed:Enabled"))
+var seedEnabled = builder.Configuration.GetValue<bool>("Seed:Enabled");
+var allowSeedInProd = builder.Configuration.GetValue<bool>("Seed:AllowInProduction");
+if (app.Environment.IsProduction() && seedEnabled && !allowSeedInProd)
+{
+    throw new InvalidOperationException(
+        "Seed:Enabled cannot be true in Production unless Seed:AllowInProduction is explicitly set to true.");
+}
+
+if (autoMigrate || seedEnabled)
 {
     using var scope = app.Services.CreateScope();
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
