@@ -1,8 +1,78 @@
-# RiskOps — Enterprise Property Risk Intelligence & Loss Prevention Platform
+# RiskOps
 
-**RiskOps** is an independently engineered full-stack enterprise application for managing multi-facility asset inventories, structured field inspections, explainable 5×5 risk assessments, corrective and preventive actions (CAPA), executive risk analytics, PDF/CSV management reporting, and immutable audit trails.
+### Enterprise Property Risk Intelligence & Loss Prevention Platform
 
-> **Independent Educational Portfolio Disclaimer:** RiskOps is inspired by the general domain of commercial property risk engineering and loss prevention (*"most losses are preventable"*). It is **not** affiliated with, endorsed by, or modeled on any proprietary system of FM (Factory Mutual) or any insurer. Calculated risk scores are deterministic prioritization indicators and do **not** predict actual insurance losses, claim amounts, or financial damage.
+![.NET 10 LTS](https://img.shields.io/badge/.NET-10.0_LTS-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=0f172a)
+![TypeScript 5.8](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![SQL Server](https://img.shields.io/badge/SQL_Server-EF_Core_10-CC2927?style=flat-square&logo=microsoftsqlserver&logoColor=white)
+![Azure Ready](https://img.shields.io/badge/Azure-Bicep_Template-0078D4?style=flat-square&logo=microsoftazure&logoColor=white)
+![License Note](https://img.shields.io/badge/Portfolio-Independent_Educational-475569?style=flat-square)
+
+**RiskOps** is a full-stack enterprise web platform built to help multi-site organizations identify physical and operational property risks, execute structured engineering inspections, compute explainable 5×5 risk scores, drive corrective and preventive actions (CAPA) to verified closure, generate PDF/CSV management reports, and preserve an immutable audit trail.
+
+> **Independent Educational Portfolio Disclaimer:** RiskOps is inspired by the general domain of commercial property risk engineering and loss prevention (*"most losses are preventable"*). It is **not** affiliated with, endorsed by, or modeled on any proprietary system, data, or branding of FM (Factory Mutual) or any insurer. Risk scores are deterministic prioritization indicators and do **not** predict actual insurance losses, claim amounts, or financial damage.
+
+---
+
+## Table of Contents
+
+- [Why RiskOps](#why-riskops)
+- [Architecture](#architecture)
+- [Technology Stack](#technology-stack)
+- [Core Modules](#core-modules)
+- [Roles & Access Control](#roles--access-control)
+- [Engineering Highlights & Measured Results](#engineering-highlights--measured-results)
+- [Repository Structure](#repository-structure)
+- [Local Setup & Quickstart](#local-setup--quickstart)
+- [Seeded Demo Environment](#seeded-demo-environment)
+- [Testing & Verification](#testing--verification)
+- [API, Azure & Deployment](#api-azure--deployment)
+- [Documentation](#documentation)
+- [Licensing & Known Limitations](#licensing--known-limitations)
+- [Future Roadmap](#future-roadmap)
+
+---
+
+## Why RiskOps
+
+Industrial and commercial operators often track facility equipment in spreadsheets, site surveys in documents, and remediation follow-ups in email threads—making it difficult to answer:
+
+- *Which facilities carry the highest concentration of critical, unmitigated risk right now?*
+- *Which corrective actions are overdue, and who owns them?*
+- *Why did a finding receive its risk score, and how did remediation change that score over time?*
+- *Who changed what record, and when?*
+
+RiskOps unifies the complete workflow on a single relational system of record:
+
+```text
+Facility → Asset Inventory → Digital Inspection → Risk Finding (5×5 Score)
+    → Corrective Action (CAPA) → Evidence Upload → Independent Verification
+    → Residual Reassessment → Executive Analytics & PDF Reports → Immutable Audit Log
+```
+
+---
+
+## Architecture
+
+RiskOps follows **Pragmatic Clean Architecture** across four .NET 10 LTS projects with strict inward dependencies (`Domain` has zero external packages) paired with a route-split React 19 + TypeScript SPA.
+
+```mermaid
+flowchart LR
+    Browser["Browser Client"] --> SPA["React 19 + TypeScript SPA<br/>(Vite / Azure Static Web Apps)"]
+    SPA -->|"REST /api/v1<br/>In-Memory JWT + HttpOnly Cookie"| API["RiskOps.Api<br/>(ASP.NET Core 10 LTS)"]
+    API --> APP["RiskOps.Application<br/>(DTOs, FluentValidation, Access Rules)"]
+    APP --> DOM["RiskOps.Domain<br/>(Entities, Scoring Engine, State Machines)"]
+    API --> INFRA["RiskOps.Infrastructure<br/>(EF Core 10, Identity, QuestPDF, Worker)"]
+    INFRA --> SQL[("Microsoft SQL Server /<br/>Azure SQL Database")]
+    INFRA --> STORE["Attachment Storage<br/>(Local Disk / Azure Blob)"]
+    API --> AI["Application Insights<br/>(Opt-in Telemetry)"]
+```
+
+### Design Principles Applied
+- **Backend as the sole authority:** Risk scores, workflow state transitions, role checks, tenant scoping, and audit events are always enforced server-side.
+- **No unnecessary bloat:** No MediatR indirection, no Redis/Kubernetes/microservices until measured load justifies them, and no alternative backend stacks.
+- **Fail-closed security:** Unauthenticated queries evaluate to an empty tenant scope; missing JWT signing keys fail fast on startup; errors return RFC 9457 `ProblemDetails` without stack traces.
 
 ---
 
@@ -10,30 +80,61 @@
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | React 19, TypeScript 5.8, Vite 6, React Router v7, TanStack Query v5, Recharts, Lucide Icons, custom modern CSS design system |
-| **Backend** | C#, ASP.NET Core 10 LTS Web API, Entity Framework Core 10, LINQ, FluentValidation, ASP.NET Core Identity, JWT Bearer + rotating `HttpOnly` refresh cookies, native OpenAPI 3.1 + Swagger UI, QuestPDF (Community License), Serilog |
-| **Database** | Microsoft SQL Server (EF Core Code-First migrations, `rowversion` optimistic concurrency, T-SQL `CHECK` constraints, composite & unique indexes, explicit `NO ACTION` FK integrity) |
-| **Cloud Target** | Microsoft Azure (App Service, Azure SQL Database, Azure Blob Storage adapter, Application Insights hook, Static Web Apps) — Bicep template provided in `infra/main.bicep` |
-| **Testing & Tooling** | xUnit, `WebApplicationFactory`, Vitest, React Testing Library, GitHub Actions CI, Docker, `dotnet-ef`, `sqlcmd` |
+| **Frontend** | React 19, TypeScript 5.8 (strict mode), Vite 6, React Router v7, TanStack Query v5, Recharts, Lucide Icons, custom modern CSS design system |
+| **Backend** | C#, ASP.NET Core 10 LTS Web API, Entity Framework Core 10, LINQ, FluentValidation, ASP.NET Core Identity, JWT Bearer + rotating `HttpOnly` refresh cookies, native OpenAPI 3.1 + Swagger UI, QuestPDF, Serilog |
+| **Database** | Microsoft SQL Server (Code-First EF Core migrations, `rowversion` optimistic concurrency, `CHECK` constraints, composite/unique indexes, `ON DELETE NO ACTION` FK safety) |
+| **Cloud Target** | Microsoft Azure (App Service, Azure SQL Database, Azure Blob Storage adapter, Application Insights hook, Static Web Apps) via `infra/main.bicep` |
+| **Quality & DevOps** | xUnit, `WebApplicationFactory`, Vitest, React Testing Library, GitHub Actions CI, Docker, `dotnet-ef`, `sqlcmd` |
 
 ---
 
-## Key Engineering Highlights
+## Core Modules
 
-- **Pragmatic Clean Architecture:** 4 backend layers (`Domain`, `Application`, `Infrastructure`, `Api`) with zero framework dependencies in `RiskOps.Domain` and zero unnecessary repository/MediatR bloat.
-- **Explainable, Configurable 5×5 Risk Scoring Engine:** `Score = Likelihood (1–5) × Severity (1–5)`. Backend **always** calculates and classifies scores against versioned per-organization thresholds (`RiskScoringConfigs`), generating human-readable factor rationales and non-actuarial disclaimers. Clients cannot submit arbitrary calculated scores.
-- **Server-Enforced Workflow State Machines:**
-  - **Inspections:** `Draft → InProgress → Submitted → UnderReview → Approved` (plus `UnderReview → InProgress` rework with mandatory notes).
-  - **Corrective Actions (CAPA):** `Open → Assigned → InProgress → PendingVerification → Completed` (plus `Reopened`, `Cancelled`, and automated overdue escalation Tiers 1/2/3 via `OverdueEscalationBackgroundService`).
-- **Defense-in-Depth Security & Resource-Level RBAC:**
-  - 5 roles: `Administrator`, `RiskEngineer`, `FacilityManager`, `MaintenanceEngineer`, `Management` (read-only).
-  - **Zero JWTs in `localStorage`:** 15-min access token held in React memory + rotating `HttpOnly`, `SameSite=Strict`, `Secure` (non-dev) refresh token cookie hashed with SHA-256 in SQL Server, with replay/reuse revocation.
-  - **Multi-tenant isolation:** EF Core global query filters scope tenant records by `OrganizationId` (fail-closed when unauthenticated). Two fictional tenants are seeded to verify isolation.
-  - **Resource scoping:** Facility Managers are scoped strictly to assigned facilities; Maintenance Engineers are scoped strictly to assigned corrective actions.
-  - **Secure uploads:** Extension allowlist, magic-byte signature verification (blocks spoofed executables), 10 MB cap, GUID storage keys outside webroot, `nosniff` authenticated downloads.
-  - **Immutable append-only history:** `AuditLogs`, `RiskAssessments`, and `ActionHistory` have no edit/delete endpoints and are protected by `AuditSaveChangesInterceptor`.
-- **Boardroom PDF & Safe CSV Reports:** Real server-side PDF reports (`Facility Risk`, `Executive Summary`, `Inspection`, `Corrective Actions`, `Overdue Actions`) generated from live database queries using **QuestPDF**, plus formula-injection-safe CSV exports.
-- **Modern Accessible Enterprise UI:** Dark slate-graphite navigation rail, neutral light surfaces, tabular numerals, interactive 5×5 risk matrix drill-down, native HTML `<dialog>` modals, semantic sortable `<table>` headers (`aria-sort`), and responsive mobile navigation drawer.
+| Module | Capabilities |
+|---|---|
+| **Organization & Facilities** | Multi-tenant organizations, facility registry, site types/statuses, floor area & operations metadata, manager assignments, dedicated facility overview with risk & audit feed |
+| **Asset Management** | 7 industrial categories (Electrical, Fire Protection, Machinery, Water, Storage, Emergency, Building), search/filter/sort/paginate, criticality tracking, maintenance log & inspection/risk linkage |
+| **Digital Inspections** | Auto-populated industrial loss-prevention checklists, asset scope selection, observations, attachments, strict lifecycle: `Draft → InProgress → Submitted → UnderReview → Approved` (plus rework return with mandatory notes) |
+| **Risk Assessment Engine** | Configurable, versioned 5×5 `Likelihood × Severity` model (`1–4 Low`, `5–9 Moderate`, `10–16 High`, `17–25 Critical`), server-side scoring only, human-readable explanations, non-actuarial disclaimer, append-only reassessment history & residual delta tracking |
+| **Corrective Actions (CAPA)** | Linked to findings, assignment, priority, due dates, progress %, technical comments, evidence uploads, verification/rejection/reopen/cancellation workflow, automated overdue identification & escalation Tiers 1–3 |
+| **Monitoring Dashboard** | Live database KPIs, interactive 5×5 risk matrix heatmap (click any cell to drill down), facility comparison chart, 6-month trend chart, urgent overdue list, recent activity feed, facility & date filters |
+| **Reporting & Analytics** | Server-side PDF reports (`Facility Risk`, `Executive Summary`, `Inspection`, `Corrective Actions`, `Overdue Actions`) via QuestPDF, plus formula-injection-safe CSV exports (bounded to 5,000 rows) |
+| **Audit & Administration** | Append-only audit trail with JSON before/after inspection (Admin-only), user/role/site management, org profile editor, and versioned risk scoring threshold configurator |
+
+---
+
+## Roles & Access Control
+
+All permissions are enforced on the backend via ASP.NET Core Identity roles, tenant global query filters, and resource-level authorization checks:
+
+| Role | Scope & Key Capabilities |
+|---|---|
+| **Administrator** | Organization-wide management of users, roles, facilities, versioned scoring rules, audit logs, and all operational modules |
+| **Risk Engineer** | Conducts/reviews/approves inspections, logs and reassesses risks, creates and independently verifies/reopens corrective actions |
+| **Facility Manager** | Scoped strictly to **assigned facilities**; registers/manages assets, monitors risks, assigns corrective actions, reviews reports |
+| **Maintenance Engineer** | Scoped strictly to **assigned corrective actions**; logs maintenance, updates progress, uploads evidence, submits for verification (cannot self-verify) |
+| **Management** | Read-only executive access to dashboards, facility comparisons, analytics, and management reports (writes rejected with `403`) |
+
+---
+
+## Engineering Highlights & Measured Results
+
+### Security
+- **Zero JWTs in `localStorage`:** 15-minute access token held strictly in React memory; rotating `HttpOnly`, `SameSite=Strict`, `Secure` (non-dev) refresh token cookie stored SHA-256 hashed in SQL Server with replay/reuse revocation.
+- **Upload Hardening:** Extension allowlist (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.txt`, `.csv`), magic-byte header verification (blocks spoofed executables), 10 MB cap, random GUID storage keys outside webroot, orphan-file rollback if DB save fails, `X-Content-Type-Options: nosniff` downloads.
+- **Append-Only Persistence Guard:** `AuditLogs`, `RiskAssessments`, and `ActionHistory` expose zero edit/delete endpoints and are blocked from `Modified`/`Deleted` states inside `AuditSaveChangesInterceptor`.
+- **Partitioned Rate Limiting & Safe Errors:** Per-IP (`auth`) and per-user/IP (`uploads`) fixed-window limiters; RFC 9457 `ProblemDetails` global exception handler with correlation IDs and zero stack-trace leakage.
+- **Zero Vulnerable NuGet Packages:** `dotnet list RiskOps.sln package --vulnerable --include-transitive` reports **0 advisories** across all 6 projects (explicitly pinned `Microsoft.Bcl.Cryptography` `10.0.16` and `System.Text.Json` `11.0.1`).
+
+### Performance & Scalability
+- **Eliminated EF Core Cartesian Blowup & N+1 Queries:** Added `.AsSplitQuery()` on multi-collection detail loads, SQL `Select(...)` count projections on list endpoints, SQL `GroupBy` aggregates on facility summaries, narrow scalar projections on dashboards/reports, and batched `GetExistingActiveUserIdsAsync` manager validation.
+- **Indexed Code Generation & Background Maintenance:** Prefix `ORDER BY DESC LIMIT 1` sequence lookups replace full-table scans; targeted composite indexes (`002_AddPerformanceIndexes.sql`) cover overdue escalation sweeps and >30-day expired `RefreshTokens` `ExecuteDeleteAsync` pruning.
+- **Bounded Memory & Concurrency:** `SemaphoreSlim(3, 3)` gates concurrent native Skia PDF renders; CSV exports capped at `5,000` rows with truncation metadata.
+- **Measured Frontend Code Splitting:** Converting 15 authenticated routes to `React.lazy` + `Suspense` reduced the Vite entry bundle from **`381.33 kB` (`100.01 kB` gzip)** to **`250.33 kB` (`77.41 kB` gzip)** (**−34.4%**), and kept the **`407.45 kB` Recharts chunk** strictly off `/login` and all non-chart CRUD routes. All 6 search inputs use `useDebouncedValue` (250 ms) with React Query `AbortSignal` cancellation; `AttachmentPanel` cancels stale requests with `AbortController`.
+
+### Accessibility & UI Craft
+- Calm enterprise design system (dark slate-graphite navigation rail, neutral light content surfaces, crisp hairline borders, tabular numerals).
+- Native HTML `<dialog>` modals (top-layer, `Esc` dismissal, scroll containment), semantic sortable `<table>` headers (`aria-sort` on active column only), and responsive collapsible mobile navigation drawer.
 
 ---
 
@@ -42,101 +143,157 @@
 ```text
 RISKOPS/
 ├── src/
-│   ├── RiskOps.Domain/          # Entities, enums, RiskScoringEngine, state machines
-│   ├── RiskOps.Application/     # Interfaces, DTOs, FluentValidation, access & file helpers
-│   ├── RiskOps.Infrastructure/  # EF Core SQL Server DbContext, migrations, Identity, JWT, QuestPDF, Blob/Local storage, background worker, DataSeeder
-│   └── RiskOps.Api/             # Versioned /api/v1 controllers, middleware, OpenAPI + Swagger UI, health checks
+│   ├── RiskOps.Domain/             # Entities, enums, RiskScoringEngine, state machines (0 deps)
+│   ├── RiskOps.Application/        # DTOs, FluentValidation, access & file/code helpers
+│   ├── RiskOps.Infrastructure/     # EF Core SQL Server DbContext, migrations, Identity, JWT,
+│   │                               # QuestPDF, Local/Azure Blob storage, background worker, DataSeeder
+│   └── RiskOps.Api/                # /api/v1 controllers, middleware, OpenAPI + Swagger UI, health checks
 ├── tests/
-│   ├── RiskOps.Tests.Unit/      # xUnit domain scoring, workflow, file/CSV security tests
-│   └── RiskOps.Tests.Integration/ # WebApplicationFactory end-to-end auth, RBAC, tenant, vertical slice, PDF & audit tests
-├── frontend/                    # React 19 + TypeScript + Vite SPA + Vitest/RTL tests
+│   ├── RiskOps.Tests.Unit/         # 52 xUnit tests (scoring, workflows, uploads, CSV, code helpers)
+│   └── RiskOps.Tests.Integration/  # 8 WebApplicationFactory tests (auth, tenants, RBAC, vertical slice, PDF, audit)
+├── frontend/
+│   ├── src/api/                    # Typed fetch client (in-memory JWT + silent refresh)
+│   ├── src/auth/                   # AuthContext & role helpers
+│   ├── src/components/             # AppShell, UiPrimitives, ErrorBoundary, ToastContext
+│   ├── src/pages/                  # 16 lazy-loaded enterprise pages
+│   ├── src/styles/                 # Custom modern CSS design system (tokens.css, global.css)
+│   ├── src/utils/                  # Formatting & useDebouncedValue hook
+│   └── src/test/                   # 7 Vitest + React Testing Library tests
 ├── infra/
-│   ├── main.bicep               # Azure IaC template (not deployed)
-│   └── sql/001_InitialCreate.sql # Idempotent SQL Server T-SQL migration script
+│   ├── main.bicep                  # Azure IaC template (template only — not deployed)
+│   └── sql/
+│       ├── 001_InitialCreate.sql   # Initial SQL Server T-SQL migration script
+│       ├── 002_AddPerformanceIndexes.sql # Additive index migration script
+│       └── full_idempotent.sql     # Complete idempotent SQL Server DDL script
 ├── scripts/
-│   └── setup-dev-secrets.ps1    # Generates local dotnet user-secrets (never committed)
-├── docs/                        # Architecture, DB, API, Azure deployment, and testing docs
-├── Dockerfile                   # Multi-stage .NET 10 non-root container
-├── docker-compose.yml           # Local SQL Server Developer container config
-└── .github/workflows/ci.yml     # CI workflow (build + unit/integration + frontend tests)
+│   └── setup-dev-secrets.ps1       # Configures local dotnet user-secrets (never committed)
+├── docs/                           # Architecture, database, API, Azure deployment & testing docs
+├── Dockerfile                      # Multi-stage .NET 10 LTS non-root image
+├── docker-compose.yml              # Local SQL Server Developer container config
+└── .github/workflows/ci.yml        # GitHub Actions CI (.NET + React build & test)
 ```
 
 ---
 
-## Local Setup
+## Local Setup & Quickstart
 
 ### Prerequisites
-- .NET 10 SDK (or .NET 11 SDK with .NET 10 runtime; `global.json` rolls forward)
-- Node.js 20+ and npm
-- Microsoft SQL Server 2022+ / Azure SQL Database *(see Windows ARM64 note below)*
+- **.NET 10 SDK** (or .NET 11 SDK with .NET 10 runtime; `global.json` rolls forward)
+- **Node.js 20+** and npm
+- **Microsoft SQL Server 2022+** or **Azure SQL Database** *(see ARM64 note below)*
 
-### 1. Configure Secrets (Never Commit Secrets)
+### 1. Clone & Configure Local Secrets
+No credentials or signing keys are committed to Git. Generate local dev secrets into `dotnet user-secrets`:
+
 ```powershell
 .\scripts\setup-dev-secrets.ps1 -SqlPassword "<YOUR_LOCAL_SQL_PASSWORD>"
 ```
-This configures `Jwt:SigningKey`, `Seed:DemoUserPassword`, and `ConnectionStrings:DefaultConnection` in `dotnet user-secrets`.
+
+*(Alternatively, copy `.env.example` for environment-variable-based configuration.)*
 
 ### 2. Start Microsoft SQL Server
-- **x64 Windows/Linux / Apple Silicon (Docker):**
+- **x64 Windows/Linux & Apple Silicon (Docker):**
   ```powershell
-  # Set RISKOPS_SA_PASSWORD in .env (copy from .env.example)
   docker compose up -d sqlserver
   ```
-- **Windows 11 ARM64 Note:** Microsoft does not provide a native ARM64 SQL Server engine or `linux/arm64` SQL Server 2022/2025 image (`azure-sql-edge` retired Sept 30, 2025). On Windows ARM64 hosts where QEMU emulation cannot boot `mssql/server:2022-latest`, point `ConnectionStrings:DefaultConnection` to a remote SQL Server instance or an Azure SQL Database Free Offer instance.
+- **Windows 11 ARM64 Note:** Microsoft does not ship a native Windows ARM64 SQL Server engine or `linux/arm64` SQL Server 2022/2025 container (`azure-sql-edge` retired September 30, 2025). If QEMU `linux/amd64` emulation cannot start `mssql/server:2022-latest` on your ARM64 host, connect `ConnectionStrings:DefaultConnection` to a remote SQL Server instance or an **Azure SQL Database Free Offer** instance.
 
-### 3. Apply SQL Server Migrations
+### 3. Apply Database Migrations
 ```powershell
 dotnet tool restore
 dotnet tool run dotnet-ef database update --project src/RiskOps.Infrastructure --startup-project src/RiskOps.Api
-# Or apply infra/sql/001_InitialCreate.sql directly via sqlcmd / SSMS
+# Or apply infra/sql/full_idempotent.sql directly using sqlcmd / SSMS
 ```
 
-### 4. Run Backend API & Frontend
+### 4. Start Backend API & Frontend
 ```powershell
-# Terminal 1 (API at http://localhost:5119, Swagger UI at /swagger)
+# Terminal 1 — ASP.NET Core API (http://localhost:5119 · Swagger UI at /swagger)
 dotnet run --project src/RiskOps.Api
 
-# Terminal 2 (Frontend at http://localhost:5173, proxies /api -> :5119)
+# Terminal 2 — React + Vite SPA (http://localhost:5173 · proxies /api -> :5119)
 cd frontend
 npm install
 npm run dev
 ```
 
-### Seeded Fictional Demo Accounts
-Created only when `Seed:Enabled=true` and `Seed:DemoUserPassword` is set (uses your configured password):
-- `admin@apexindustrial.demo` — Administrator (Apex Industrial Holdings — Demo)
-- `engineer@apexindustrial.demo` — Risk Engineer (Apex)
-- `manager@apexindustrial.demo` — Facility Manager (assigned to 3 of 5 Apex sites)
-- `maintenance@apexindustrial.demo` — Maintenance Engineer (assigned actions only)
-- `executive@apexindustrial.demo` — Management (read-only executive view)
-- `admin@meridianlogistics.demo` — Administrator (Meridian Logistics Group — Demo, isolated second tenant)
+---
+
+## Seeded Demo Environment
+
+When `Seed:Enabled=true` and `Seed:DemoUserPassword` is set in user secrets, startup seeds **two fictional organizations** (clearly labeled *Demo Data* in the UI and PDF reports): **Apex Industrial Holdings (Demo)** (5 facilities, 26 assets, 8 inspections, 16 risk findings, 15 corrective actions incl. T1–T3 overdue items, 6 months of history) and **Meridian Logistics Group (Demo)** (2 facilities, isolated second tenant).
+
+| Email | Role | Access Scope |
+|---|---|---|
+| `admin@apexindustrial.demo` | Administrator | Full Apex organization + Audit Logs & Admin |
+| `engineer@apexindustrial.demo` | Risk Engineer | Apex inspections, risks, CAPA verification |
+| `manager@apexindustrial.demo` | Facility Manager | 3 of 5 Apex facilities (unassigned sites return `403`) |
+| `maintenance@apexindustrial.demo` | Maintenance Engineer | Assigned corrective actions only |
+| `executive@apexindustrial.demo` | Management | Read-only executive dashboards & reports |
+| `admin@meridianlogistics.demo` | Administrator | Isolated Meridian tenant (cannot read Apex data) |
+
+*(All demo accounts share the password you configure locally via `Seed:DemoUserPassword`.)*
 
 ---
 
-## Automated Tests
+## Testing & Verification
 
 ```powershell
-# Backend (unit + integration)
+# Backend unit + integration tests
 dotnet test RiskOps.sln
 
-# Frontend (type-check + build + Vitest)
+# NuGet vulnerability audit
+dotnet list RiskOps.sln package --vulnerable --include-transitive
+
+# Frontend strict type-check, production build & Vitest suite
 cd frontend
 npm run build
 npm test
 ```
 
-See [docs/testing.md](docs/testing.md) for the exact verified test matrix and environment notes (including the honest distinction between live SQL Server execution and the in-memory test host).
+| Suite / Check | Last Verified Result |
+|---|---|
+| `RiskOps.Tests.Unit` (xUnit) | **52 / 52 passed** (`1 s`) |
+| `RiskOps.Tests.Integration` (xUnit + `WebApplicationFactory`) | **8 / 8 passed** (`21 s`) |
+| `frontend` Vitest + React Testing Library | **7 / 7 passed** (`2.69 s`) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`3.93 s`, entry JS `250.33 kB`) |
+| NuGet transitive vulnerability audit | **0 vulnerable packages** across all 6 projects |
+| SQL Server EF Core migrations & idempotent scripts | `001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `full_idempotent.sql` generated & inspected |
+
+> **Honest Verification Scope:** On the Windows 11 ARM64 development host used to build this repository, no live SQL Server engine was running. Integration tests execute against an isolated **SQLite in-memory** database strictly inside `RiskOpsWebAppFactory` (the runtime API supports **SQL Server exclusively**). Live `dotnet ef database update`, `/health/ready`, SQL Server execution plans, interactive browser screenshots, and live Azure deployment have **not** been executed yet. See [docs/testing.md](docs/testing.md).
+
+---
+
+## API, Azure & Deployment
+
+- **Interactive API Reference:** `/swagger` (Swagger UI) and `/openapi/v1.json` (OpenAPI 3.1) when running in Development or with `OpenApi:Enabled=true`.
+- **Health Probes:** `/health/live` (liveness) and `/health/ready` (readiness incl. DB check).
+- **Sample Requests:** [src/RiskOps.Api/RiskOps.Api.http](src/RiskOps.Api/RiskOps.Api.http) works directly with VS Code REST Client.
+- **Azure Infrastructure:** [infra/main.bicep](infra/main.bicep) defines App Service (Linux `.NET 10`), Azure SQL Database, private Blob Storage, Application Insights + Log Analytics, and Static Web Apps. **No cloud resources have been provisioned.** See [docs/deployment-azure.md](docs/deployment-azure.md) for deployment commands and Key Vault/Managed Identity hardening guidance.
 
 ---
 
 ## Documentation
 
-- [Architecture & Security Design](docs/architecture.md)
+- [System Architecture & Security Design](docs/architecture.md)
 - [Database Schema & ER Diagram](docs/database.md)
 - [REST API Contracts](docs/api-contracts.md)
-- [Azure Deployment Guide](docs/deployment-azure.md)
+- [Azure Deployment & ARM64 Local SQL Guide](docs/deployment-azure.md)
 - [Testing & Verification Status](docs/testing.md)
+- [Design Specification](docs/superpowers/specs/2026-12-15-riskops-design.md)
 
-## Licensing Notes
+---
 
-- **QuestPDF** is configured under `LicenseType.Community` (free for individual/educational/portfolio use and organizations under \$1M USD annual gross revenue). Commercial organizations above that threshold require a QuestPDF Professional/Enterprise license.
+## Licensing & Known Limitations
+
+- **QuestPDF:** Configured under `LicenseType.Community` (free for individuals, educational/portfolio projects, open-source, and organizations under \$1M USD annual gross revenue). Larger commercial organizations require a QuestPDF Professional/Enterprise license.
+- **Deferred Scaling Items:** Leading-wildcard `LIKE '%term%'` search (upgrade to SQL Server Full-Text Search at >100k rows); `Next*CodeAsync` max-lookup codes (guarded by unique indexes; replace with SQL Server `SEQUENCE` under heavy write bursts); synchronous PDF rendering (currently bounded by `SemaphoreSlim(3, 3)` and row caps; move to background queue + Blob storage for large portfolios).
+
+---
+
+## Future Roadmap
+
+1. Verify migrations, execution plans, and `/health/ready` against a live SQL Server / Azure SQL Database instance and capture application screenshots in `docs/screenshots/`.
+2. Add Playwright browser E2E tests covering login, inspection approval, risk reassessment, and CAPA closure flows.
+3. Harden `infra/main.bicep` with Azure Key Vault references and User-Assigned Managed Identity for SQL & Blob access.
+4. Add `Idempotency-Key` support on critical field-submission `POST` endpoints.
+5. Offload large executive PDF exports to an asynchronous background job queue.
