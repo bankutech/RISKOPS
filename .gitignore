@@ -65,6 +65,8 @@ frontend/dist/
 frontend/dist-ssr/
 frontend/.vite/
 frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
 *.tsbuildinfo
 node_modules/
 dist/

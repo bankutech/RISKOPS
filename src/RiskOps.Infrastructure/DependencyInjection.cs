@@ -34,6 +34,7 @@ public static class DependencyInjection
                 options.UseSqlServer(connectionString, sql =>
                 {
                     sql.MigrationsAssembly(typeof(RiskOpsDbContext).Assembly.FullName);
+                    sql.CommandTimeout(30);
                     sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(10), errorNumbersToAdd: null);
                 });
                 options.AddInterceptors(sp.GetRequiredService<AuditSaveChangesInterceptor>());

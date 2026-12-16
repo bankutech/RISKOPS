@@ -25,7 +25,7 @@ export class ApiError extends Error {
 // Access token is stored strictly in JavaScript memory (never localStorage/sessionStorage)
 // to minimize XSS token-theft exposure. Refresh uses an HttpOnly SameSite=Strict cookie.
 let accessToken: string | null = null;
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<AuthResponse | null> | null = null;
 let onSessionLost: (() => void) | null = null;
 
 export function setAccessToken(token: string | null) {
@@ -40,7 +40,7 @@ export function registerSessionLostHandler(handler: () => void) {
   onSessionLost = handler;
 }
 
-export async function refreshAccessToken(): Promise<AuthResponse | null> {
+async function performRefresh(): Promise<AuthResponse | null> {
   const res = await fetch('/api/v1/auth/refresh', {
     method: 'POST',
     credentials: 'include',
@@ -54,15 +54,20 @@ export async function refreshAccessToken(): Promise<AuthResponse | null> {
   return data;
 }
 
-async function getRefreshedTokenSingleton(): Promise<string | null> {
+// Single-flight refresh prevents React StrictMode double-mounts or concurrent 401s
+// from sending duplicate cookies that trip backend refresh-token reuse detection.
+export async function refreshAccessToken(): Promise<AuthResponse | null> {
   if (!refreshPromise) {
-    refreshPromise = refreshAccessToken()
-      .then((res) => res?.accessToken ?? null)
-      .finally(() => {
-        refreshPromise = null;
-      });
+    refreshPromise = performRefresh().finally(() => {
+      refreshPromise = null;
+    });
   }
   return refreshPromise;
+}
+
+async function getRefreshedTokenSingleton(): Promise<string | null> {
+  const res = await refreshAccessToken();
+  return res?.accessToken ?? null;
 }
 
 export function buildQuery(params: Record<string, unknown>): string {

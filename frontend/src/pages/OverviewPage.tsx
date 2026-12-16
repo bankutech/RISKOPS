@@ -91,15 +91,22 @@ export function OverviewPage() {
           <button
             type="button"
             className="btn"
+            title={
+              facilityId
+                ? 'Downloads a Facility Risk Engineering PDF scoped to the selected facility and date range.'
+                : 'Downloads a portfolio-wide Executive Management Summary PDF across all authorized facilities.'
+            }
             onClick={() => {
-              downloadAuthorizedFile(
-                `/api/v1/reports/executive-summary${buildQuery({ fromUtc })}`,
-                'riskops-executive-summary.pdf',
-              ).catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
+              const endpoint = facilityId
+                ? `/api/v1/reports/facility-risk${buildQuery({ facilityId, fromUtc })}`
+                : `/api/v1/reports/executive-summary${buildQuery({ fromUtc })}`;
+              const filename = facilityId ? 'riskops-facility-risk-report.pdf' : 'riskops-executive-summary.pdf';
+              downloadAuthorizedFile(endpoint, filename)
+                .catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
             }}
           >
             <Download size={14} aria-hidden="true" />
-            Executive PDF
+            {facilityId ? 'Facility Risk PDF' : 'Portfolio Executive PDF'}
           </button>
         </div>
       </div>

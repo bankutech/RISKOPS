@@ -1,36 +1,48 @@
 # RiskOps Architecture & Security Design
 
-## 1. System Context
+## 1. System Context & Runtime Topology
 
 ```mermaid
 flowchart LR
-    User["Authenticated Browser User"] --> Web["React 19 + TypeScript SPA<br/>(Azure Static Web Apps / Vite)"]
-    Web -->|"REST /api/v1 (JSON + HttpOnly cookie)"| Api["ASP.NET Core 10 LTS Web API<br/>(Azure App Service)"]
-    Api --> App["RiskOps.Application<br/>(DTOs, Validators, Access Rules)"]
-    App --> Domain["RiskOps.Domain<br/>(Entities, Scoring Engine, State Machines)"]
+    User["Authenticated Browser User"] --> Web["React 19 + TypeScript SPA<br/>(Azure Static Web Apps Standard<br/>+ staticwebapp.config.json)"]
+    Web -->|"Same-origin /api/v1 via SWA Linked Backend<br/>In-Memory JWT + HttpOnly SameSite=Strict Cookie"| Api["ASP.NET Core 10 LTS Web API<br/>(Azure App Service, Managed Identity)"]
+    Api --> App["RiskOps.Application<br/>(DTOs, Validators, Access Rules, Helpers)"]
+    App --> Domain["RiskOps.Domain<br/>(Entities, RiskScoringEngine, State Machines)"]
     Api --> Infra["RiskOps.Infrastructure<br/>(EF Core 10, Identity, QuestPDF, Worker)"]
-    Infra --> Sql[("Microsoft SQL Server /<br/>Azure SQL Database")]
-    Infra --> Blob["File Storage<br/>(Local Disk / Azure Blob)"]
-    Api --> AI["Application Insights<br/>(Opt-in Telemetry)"]
+    Infra --> Sql[("Azure SQL Database /<br/>SQL Server 2022")]
+    Infra --> Blob["Azure Blob Storage<br/>(Private Container, RBAC,<br/>14d Soft Delete)"]
+    Api --> KV["Azure Key Vault<br/>(RBAC, Purge Protection,<br/>@Microsoft.KeyVault refs)"]
+    Api --> AI["Application Insights<br/>+ Log Analytics (Opt-in)"]
 ```
 
-## 2. Backend Layering & Dependency Rule
+## 2. Backend Layering & Dependency Rule (Modular Monolith)
 
-- **`RiskOps.Domain`** → No NuGet or project dependencies. Owns entities, enums, `DomainException` hierarchy, `RiskScoringEngine`, `InspectionWorkflow`, and `CorrectiveActionWorkflow`.
-- **`RiskOps.Application`** → Depends on `Domain`, `FluentValidation`, and EF Core core abstractions (no SQL Server provider). Owns DTOs, request validators, `FacilityAccessService`, `FileValidationHelper`, `CodeAndConcurrencyHelper`, `DefaultChecklistTemplates`.
-- **`RiskOps.Infrastructure`** → Depends on `Application` and `Domain`. Owns `RiskOpsDbContext`, `AuditSaveChangesInterceptor`, Identity (`ApplicationUser`/`ApplicationRole`), `TokenService`, `AuditService`, `LocalFileStorageService`, `AzureBlobStorageService`, `QuestPdfReportService`, `OverdueEscalationBackgroundService`, `DataSeeder`, and SQL Server migrations.
-- **`RiskOps.Api`** → Depends on `Application` and `Infrastructure`. Owns v1 REST controllers, `CorrelationIdMiddleware`, `SecurityHeadersMiddleware`, `GlobalExceptionHandler` (RFC 9457 `ProblemDetails`), rate limiting, CORS, OpenAPI 3.1 + Swagger UI, and health checks.
+No circular dependencies exist; dependencies flow strictly inward toward `RiskOps.Domain`:
+
+- **`RiskOps.Domain`** — **0 external NuGet packages.** Entities, enums, `DomainException` hierarchy (`ValidationDomainException`, `NotFoundException`, `ForbiddenException`, `ConflictException`, `ServiceUnavailableException`), `RiskScoringEngine`, `InspectionWorkflow`, and `CorrectiveActionWorkflow`.
+- **`RiskOps.Application`** — Depends on `Domain`, `FluentValidation`, and EF Core abstractions (no SQL Server provider). DTOs, request validators (bounds on search, dates, and collection counts), `FacilityAccessService`, `FileValidationHelper`, `CodeAndConcurrencyHelper` (`SaveWithUniqueCodeRetryAsync`, `IdempotencyRecord` helpers, `EscapeCsv`), and `DefaultChecklistTemplates`.
+- **`RiskOps.Infrastructure`** — Depends on `Application` and `Domain`. `RiskOpsDbContext` (global fail-closed tenant filters, `rowversion`, `CHECK` constraints, `NO ACTION` cross-entity FKs), `AuditSaveChangesInterceptor`, Identity (`ApplicationUser`/`ApplicationRole`), `TokenService`, `AuditService` (recursive redaction), `LocalFileStorageService` & `AzureBlobStorageService` (`DefaultAzureCredential` + connection-string fallback), `QuestPdfReportService` (`SemaphoreSlim(3,3)` + 10s timeout), `OverdueEscalationBackgroundService`, `DataSeeder`, and SQL Server migrations (`001`–`003`).
+- **`RiskOps.Api`** — Depends on `Application` and `Infrastructure`. 11 `/api/v1/*` controllers, `CorrelationIdMiddleware`, `SecurityHeadersMiddleware` (`OnStarting`), Serilog structured request logging (path only, query strings omitted), `GlobalExceptionHandler` (RFC 9457 `ProblemDetails`), partitioned rate limiters, strict CORS + `IOptions<CorsOptions>`, Kestrel hardening (`AddServerHeader = false`, 15 MB cap), graceful shutdown (`ShutdownTimeout = 20s`), native OpenAPI 3.1 + Bearer `OperationTransformer`, and safe JSON health checks (`/health/live`, `/health/ready`).
 
 ## 3. Authentication & Session Design
 
-1. User posts email/password to `POST /api/v1/auth/login` (rate limited).
-2. ASP.NET Core Identity verifies password hash and enforces 5-attempt lockout (15 min).
-3. Server issues:
-   - Short-lived **JWT Access Token** (15 min, HMAC-SHA256) returned in JSON and held **strictly in React JS memory** (never `localStorage`/`sessionStorage`).
-   - Cryptographically random **Refresh Token** set as an `HttpOnly`, `SameSite=Strict`, `Secure` (non-dev) cookie scoped to `/api/v1/auth`. Only its **SHA-256 hash** is stored in `RefreshTokens`.
-4. `POST /api/v1/auth/refresh` rotates the refresh token on every call. Replay of a revoked token triggers **reuse detection** and revokes all active tokens for that user.
-5. `POST /api/v1/auth/logout` revokes the cookie token and clears the cookie.
-6. Frontend Vite dev server proxies `/api` to `http://localhost:5119` so `SameSite=Strict` cookies behave identically to production same-origin deployment.
+```mermaid
+sequenceDiagram
+    participant B as Browser SPA (React Memory)
+    participant A as RiskOps.Api
+    participant D as SQL Server (Identity + RefreshTokens)
+    B->>A: POST /api/v1/auth/login (rate-limited per IP)
+    A->>D: Verify PBKDF2 hash + lockout (5 fails / 15m)
+    D-->>A: Valid user + roles + org_id
+    A->>D: Insert SHA-256(refreshToken)
+    A-->>B: 200 OK { accessToken (15m JWT) } + Set-Cookie HttpOnly SameSite=Strict
+    B->>A: GET /api/v1/facilities (Authorization: Bearer JWT)
+    A-->>B: 200 OK (tenant + facility-scoped data)
+    Note over B,A: On 401 expiry (single-flight refresh)
+    B->>A: POST /api/v1/auth/refresh (Origin checked + HttpOnly cookie)
+    A->>D: Validate hash, not revoked, not locked out; rotate token
+    Note over A,D: Replay of revoked token revokes ALL user tokens + writes AuditLog
+```
 
 ## 4. Authorization Matrix
 
@@ -38,13 +50,13 @@ flowchart LR
 |---|:---:|:---:|:---:|:---:|:---:|
 | Overview, Analytics, Reports | Org | Org | Assigned sites | Assigned actions | Org (RO) |
 | Facilities (create/edit/delete) | Org | Read | Read assigned | Read context | Read |
-| Assets (create/edit) | Org | Org | Assigned sites | Maintenance log | Read |
+| Assets (create/edit/delete) | Org | Create/Edit | Assigned sites | Maintenance log | Read |
 | Inspections (create/edit/approve) | Org | Org | Read assigned | — | Read |
-| Risk Findings (create/reassess) | Org | Org | Read assigned | Read context | Read |
+| Risk Findings (create/edit/reassess) | Org | Org | Read assigned | Read context | Read |
 | Corrective Actions (create/assign/cancel) | Org | Org | Assigned sites | — | Read |
 | Corrective Actions (start/progress/submit) | Org | Org | Assigned sites | Assigned only | — |
 | Corrective Actions (verify/reject/reopen) | Org | Org | — | — | — |
-| Attachments (upload) | Yes | Yes | Assigned sites | Assigned actions | — |
+| Attachments (upload/delete) | Org | Org | Facility/Asset/Action (assigned) | Assigned actions only | — |
 | Audit Logs | Org (RO) | — | — | — | — |
 | Administration (Users, Scoring Config, Org) | Org | — | — | — | — |
 
@@ -78,10 +90,21 @@ stateDiagram-v2
     Reopened --> Cancelled: cancel
 ```
 
-## 6. Architecture Decision Records (Summary)
+## 6. Reliability, Observability & Scalability Patterns
 
-- **ADR-001 — Pragmatic Clean Architecture (no MediatR):** Keeps compile-time boundaries clean while avoiding indirection bloat.
-- **ADR-002 — Versioned `RiskScoringConfigs`:** Publishing new thresholds creates a new version rather than mutating historical rows, preserving exact auditability of past `RiskAssessments`.
-- **ADR-003 — Server-calculated Risk Scores:** Clients submit only `Likelihood` (1–5) and `Severity` (1–5); backend computes `Score`, `RiskLevel`, and narrative explanation, backed by SQL Server `CHECK` constraints.
-- **ADR-004 — Append-Only Enforcement:** `AuditLogs`, `RiskAssessments`, and `ActionHistory` implement `IAppendOnly`; `AuditSaveChangesInterceptor` rejects `Modified`/`Deleted` states.
-- **ADR-005 — Sequence Code Generation Note:** Human-readable codes (`FAC-0001`, `RSK-2026-0001`) are guarded by unique `(OrganizationId, Code)` indexes. Under extreme concurrent bursts, a database sequence/retry policy can replace max-scan lookup.
+- **Database resilience:** SQL Server `CommandTimeout(30)` + `EnableRetryOnFailure(5, 10s)`.
+- **Idempotency:** Optional `Idempotency-Key` header (`<= 128` chars) on `POST /inspections`, `/risks`, `/actions` backed by `IdempotencyRecords` (24-hour TTL pruned by `OverdueEscalationBackgroundService`).
+- **Concurrency:** `rowversion` optimistic concurrency (`409 Conflict` on stale writes) + `SaveWithUniqueCodeRetryAsync` (3-attempt retry on unique-code collisions).
+- **Graceful shutdown & backpressure:** `HostOptions.ShutdownTimeout = 20s`; `SemaphoreSlim(3,3)` + 10s timeout on QuestPDF (`503 Retry-After: 5`).
+- **Observability:** `X-Correlation-Id` end-to-end (rendered in frontend `ErrorBanner`), Serilog structured request logging (paths only, no query strings), opt-in Application Insights telemetry, safe JSON `/health/live` & `/health/ready`.
+
+## 7. Architecture Decision Records (ADRs)
+
+- **ADR-001 — Pragmatic Clean Architecture (Modular Monolith, No MediatR):** Keeps compile-time layer boundaries strict without microservices or indirection overhead.
+- **ADR-002 — Versioned `RiskScoringConfigs`:** Publishing new thresholds inserts a new version rather than mutating old rows, preserving audit accuracy of historical `RiskAssessments`.
+- **ADR-003 — Server-Authoritative 5×5 Risk Scoring:** Clients submit only `Likelihood` (1–5) and `Severity` (1–5); backend computes score, classification, SLA, and explanation, reinforced by SQL Server `CHECK` constraints.
+- **ADR-004 — Append-Only Persistence Boundary:** `AuditLogs`, `RiskAssessments`, and `ActionHistory` implement `IAppendOnly`; `AuditSaveChangesInterceptor` blocks `Modified`/`Deleted` states.
+- **ADR-005 — Unique-Code Retry vs. SQL Server `SEQUENCE`:** Codes (`FAC-0001`, `RSK-2026-0001`) currently use indexed prefix `ORDER BY DESC LIMIT 1` + unique index + `SaveWithUniqueCodeRetryAsync` (3 attempts), avoiding provider-specific T-SQL drift until sustained write bursts justify migrating to SQL Server `SEQUENCE`.
+- **ADR-006 — Same-Origin SWA Linked Backend:** `infra/main.bicep` uses Static Web Apps `Standard` + `linkedBackends` so `/api/*` shares the SPA origin, preserving `SameSite=Strict` refresh cookies in Azure without CORS credential fragility.
+- **ADR-007 — Bounded Synchronous PDF vs. Async Queue:** QuestPDF renders fast (<500 ms for bounded 100-row reports) under `SemaphoreSlim(3,3)` + 10s wait timeout (`503`). Move to a durable async job queue + Blob output only when report portfolios exceed ~500 rows or P95 > 5 s.
+- **ADR-008 — Evaluated Deferred Enterprise Capabilities:** MFA & Microsoft Entra ID SSO (recommended for regulated enterprise tenants), distributed rate limiting / Azure Front Door WAF (needed beyond 1 App Service instance), and Microsoft Defender for Storage malware scanning (enable on production Blob accounts) are intentionally deferred to avoid paid cloud infrastructure or unnecessary auth coupling in this portfolio release.

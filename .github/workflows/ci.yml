@@ -98,3 +98,28 @@ jobs:
         run: az bicep build --file infra/main.bicep --outfile /tmp/main.json
       - name: Build production Docker image
         run: docker build -t riskops-api:ci .
+      - name: Smoke-test container startup, non-root UID, and /health/live
+        run: |
+          docker run -d --name riskops-smoke -p 127.0.0.1:8080:8080 \
+            -e ASPNETCORE_ENVIRONMENT=Production \
+            -e Jwt__SigningKey="CiSmokeTestOnly-RandomHighEntropyKey-9876543210!" \
+            -e ConnectionStrings__DefaultConnection="Server=127.0.0.1,1433;Database=RiskOpsDb;User Id=sa;Password=UnusedSmokeCheck!1;Encrypt=False" \
+            -e Storage__Provider=Local \
+            -e Database__AutoMigrateOnStartup=false \
+            -e Seed__Enabled=false \
+            riskops-api:ci
+          UID_VAL=$(docker exec riskops-smoke id -u)
+          echo "Container UID=$UID_VAL"
+          test "$UID_VAL" -ne 0
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/health/live; then
+              echo ""
+              echo "Container /health/live returned HTTP 200."
+              docker rm -f riskops-smoke
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs riskops-smoke
+          docker rm -f riskops-smoke
+          exit 1

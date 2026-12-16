@@ -26,6 +26,12 @@ builder.WebHost.ConfigureKestrel(options =>
     options.Limits.MaxRequestBodySize = 15 * 1024 * 1024;
 });
 
+// Drain in-flight requests and PDF renders cleanly on container SIGTERM / App Service recycle.
+builder.Services.Configure<HostOptions>(options =>
+{
+    options.ShutdownTimeout = TimeSpan.FromSeconds(20);
+});
+
 // Structured logging via Serilog (redacts sensitive headers/tokens by design)
 builder.Host.UseSerilog((ctx, services, cfg) => cfg
     .ReadFrom.Configuration(ctx.Configuration)
@@ -223,6 +229,15 @@ if (builder.Configuration.GetValue<bool>("ReverseProxy:Enabled"))
 
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseSerilogRequestLogging(opts =>
+{
+    // Log path only (no query strings) to avoid recording filter PII or identifiers in access logs.
+    opts.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0} ms";
+    opts.GetLevel = (ctx, _, ex) =>
+        ex is not null || ctx.Response.StatusCode >= 500 ? Serilog.Events.LogEventLevel.Error
+        : ctx.Request.Path.StartsWithSegments("/health") ? Serilog.Events.LogEventLevel.Debug
+        : Serilog.Events.LogEventLevel.Information;
+});
 app.UseExceptionHandler();
 app.UseRequestTimeouts();
 

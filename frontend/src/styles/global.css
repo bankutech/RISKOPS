@@ -264,7 +264,7 @@ a:hover {
   color: var(--text-muted);
 }
 
-.mobile-menu-btn {
+.btn.mobile-menu-btn {
   display: none;
 }
 
@@ -1022,7 +1022,7 @@ dialog.mobile-nav-dialog .sidebar {
   .app-shell > .sidebar {
     display: none;
   }
-  .mobile-menu-btn {
+  .btn.mobile-menu-btn {
     display: inline-flex;
   }
   .login-shell {

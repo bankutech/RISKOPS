@@ -29,6 +29,9 @@ param jwtSigningKey string
 ])
 param staticWebAppSku string = 'Standard'
 
+@description('Enable Key Vault purge protection (recommended for production vaults; prevents permanent deletion during retention window).')
+param enableKeyVaultPurgeProtection bool = true
+
 var appServicePlanName = '${namePrefix}-asp'
 var apiAppName = '${namePrefix}-api'
 var sqlServerName = '${namePrefix}-sql'
@@ -75,8 +78,24 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
 }
 
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: storage
+  name: 'default'
+  properties: {
+    deleteRetentionPolicy: {
+      enabled: true
+      days: 14
+    }
+    containerDeleteRetentionPolicy: {
+      enabled: true
+      days: 14
+    }
+  }
+}
+
 resource blobContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
-  name: '${storage.name}/default/riskops-attachments'
+  parent: blobService
+  name: 'riskops-attachments'
   properties: {
     publicAccess: 'None'
   }
@@ -118,6 +137,7 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
     tenantId: subscription().tenantId
     enableRbacAuthorization: true
     enableSoftDelete: true
+    enablePurgeProtection: enableKeyVaultPurgeProtection
     softDeleteRetentionInDays: 90
     sku: {
       family: 'A'

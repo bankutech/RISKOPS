@@ -70,4 +70,29 @@ public sealed class FileAndCsvSecurityTests
     {
         Assert.Equal(expected, CodeAndConcurrencyHelper.NextFormattedCode(prefix, latest));
     }
+
+    [Fact]
+    public void IsUniqueConstraintViolation_MatchesSqlServerAndSqliteErrorsOnly()
+    {
+        var sql2627 = new Microsoft.EntityFrameworkCore.DbUpdateException("fail", new Exception("Violation of UNIQUE KEY constraint 2627"));
+        var sqlite = new Microsoft.EntityFrameworkCore.DbUpdateException("fail", new Exception("SQLite Error 19: 'UNIQUE constraint failed: Facilities.Code'."));
+        var fkErr = new Microsoft.EntityFrameworkCore.DbUpdateException("fail", new Exception("FOREIGN KEY constraint failed"));
+
+        Assert.True(CodeAndConcurrencyHelper.IsUniqueConstraintViolation(sql2627));
+        Assert.True(CodeAndConcurrencyHelper.IsUniqueConstraintViolation(sqlite));
+        Assert.False(CodeAndConcurrencyHelper.IsUniqueConstraintViolation(fkErr));
+    }
+
+    [Fact]
+    public void ValidateDateRange_AndIdempotencyKey_RejectInvalidInputs()
+    {
+        Assert.Throws<ValidationDomainException>(() =>
+            CodeAndConcurrencyHelper.ValidateDateRange(new DateTime(2026, 6, 1), new DateTime(2026, 5, 1)));
+        CodeAndConcurrencyHelper.ValidateDateRange(new DateTime(2026, 5, 1), new DateTime(2026, 5, 1));
+
+        Assert.Null(CodeAndConcurrencyHelper.ValidateIdempotencyKey("   "));
+        Assert.Equal("abc-123", CodeAndConcurrencyHelper.ValidateIdempotencyKey(" abc-123 "));
+        Assert.Throws<ValidationDomainException>(() =>
+            CodeAndConcurrencyHelper.ValidateIdempotencyKey(new string('k', 129)));
+    }
 }
