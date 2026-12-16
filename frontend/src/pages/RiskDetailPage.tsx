@@ -1,13 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Pencil, Plus, RefreshCw, TrendingDown } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { AttachmentPanel, ErrorBanner, LoadingState, ModalDialog } from '../components/UiPrimitives';
-import type { ActionPriority, AssessmentType, CorrectiveActionDetailDto, RiskFindingDetailDto, RiskFindingStatus, UserDto } from '../types/api';
+import type { ActionPriority, AssessmentType, CorrectiveActionDetailDto, RiskCategory, RiskFindingDetailDto, RiskFindingStatus, UserDto } from '../types/api';
 import { actionBadgeClass, findingBadgeClass, formatDate, formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
+
+const RISK_CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
+const FINDING_STATUSES: RiskFindingStatus[] = ['Open', 'InRemediation', 'Mitigated', 'Accepted', 'Closed'];
 
 export function RiskDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -19,6 +22,12 @@ export function RiskDetailPage() {
   const canCreateAction = hasRole('Administrator', 'RiskEngineer', 'FacilityManager');
 
   const [reassessOpen, setReassessOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    title: '', description: '', category: 'FireProtection' as RiskCategory,
+    status: 'Open' as RiskFindingStatus, recommendedAction: '',
+  });
   const [actionOpen, setActionOpen] = useState(false);
 
   const [reForm, setReForm] = useState({
@@ -95,9 +104,38 @@ export function RiskDetailPage() {
     onError: (err) => notify(err instanceof Error ? err.message : 'Failed to create corrective action.', 'error'),
   });
 
+  const updateRisk = useMutation({
+    mutationFn: (rowVersion: string) =>
+      apiRequest<RiskFindingDetailDto>(`/api/v1/risks/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: editForm.title,
+          description: editForm.description,
+          category: editForm.category,
+          status: editForm.status,
+          recommendedAction: editForm.recommendedAction,
+          rowVersion,
+        }),
+      }),
+    onSuccess: () => {
+      notify('Risk finding updated', 'success');
+      setEditOpen(false);
+      setEditError(null);
+      void qc.invalidateQueries({ queryKey: ['risk-detail', id] });
+      void qc.invalidateQueries({ queryKey: ['risks'] });
+    },
+    onError: (err) => setEditError(err instanceof Error ? err.message : 'Failed to update finding.'),
+  });
+
   if (isLoading) return <LoadingState message="Loading risk finding..." />;
   if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
   if (!data) return null;
+
+  const initialAssessment = [...data.assessmentHistory].sort((a, b) => a.assessedAt.localeCompare(b.assessedAt))[0];
+  const scoreDelta = initialAssessment ? data.currentScore - initialAssessment.calculatedScore : 0;
+  const pctChange = initialAssessment && initialAssessment.calculatedScore > 0
+    ? Math.round((scoreDelta / initialAssessment.calculatedScore) * 100)
+    : 0;
 
   const submitReassess = (e: FormEvent) => {
     e.preventDefault();
@@ -136,18 +174,37 @@ export function RiskDetailPage() {
           </p>
         </div>
 
-        <div className="page-actions">
+        <div className="page-actions" style={{ flexWrap: 'wrap' }}>
           {canAssess && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setReForm((f) => ({ ...f, likelihood: data.currentLikelihood, severity: data.currentSeverity, rationale: '' }));
-                setReassessOpen(true);
-              }}
-            >
-              <RefreshCw size={14} aria-hidden="true" /> Reassess Risk
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setEditError(null);
+                  setEditForm({
+                    title: data.title,
+                    description: data.description,
+                    category: data.category,
+                    status: data.status,
+                    recommendedAction: data.recommendedAction,
+                  });
+                  setEditOpen(true);
+                }}
+              >
+                <Pencil size={14} aria-hidden="true" /> Edit
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setReForm((f) => ({ ...f, likelihood: data.currentLikelihood, severity: data.currentSeverity, rationale: '' }));
+                  setReassessOpen(true);
+                }}
+              >
+                <RefreshCw size={14} aria-hidden="true" /> Reassess Risk
+              </button>
+            </>
           )}
           {canCreateAction && (
             <button
@@ -166,7 +223,15 @@ export function RiskDetailPage() {
 
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-header">
-          <h2 className="panel-title">Explainable Risk Score Breakdown (Config v{data.scoringConfigVersion})</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h2 className="panel-title">Explainable Risk Score Breakdown (Config v{data.scoringConfigVersion})</h2>
+            {data.assessmentHistory.length >= 2 && initialAssessment && scoreDelta !== 0 && (
+              <span className={`badge ${scoreDelta < 0 ? 'badge-low' : 'badge-high'}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <TrendingDown size={12} aria-hidden="true" style={scoreDelta > 0 ? { transform: 'scaleY(-1)' } : undefined} />
+                {initialAssessment.calculatedScore} → {data.currentScore} ({scoreDelta > 0 ? `+${pctChange}` : pctChange}%)
+              </span>
+            )}
+          </div>
           <span className="mono" style={{ fontSize: 13 }}>L{data.currentLikelihood} × S{data.currentSeverity} = <strong>{data.currentScore}</strong> / 25</span>
         </div>
         <div className="panel-body">
@@ -330,6 +395,61 @@ export function RiskDetailPage() {
           <div className="field full">
             <label htmlFor="act-desc">Description *</label>
             <textarea id="act-desc" value={actForm.description} onChange={(e) => setActForm({ ...actForm, description: e.target.value })} />
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={`Edit Finding — ${data.findingCode}`}
+        size="lg"
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setEditOpen(false)}>Cancel</button>
+            <button type="submit" form="edit-risk-form" className="btn btn-primary" disabled={updateRisk.isPending}>
+              {updateRisk.isPending ? 'Saving...' : 'Save Changes'}
+            </button>
+          </>
+        }
+      >
+        {editError && <div className="alert alert-error" role="alert">{editError}</div>}
+        <form
+          id="edit-risk-form"
+          className="form-grid"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editForm.title.trim() || !editForm.description.trim() || !editForm.recommendedAction.trim()) {
+              setEditError('Title, description, and recommended action are required.');
+              return;
+            }
+            updateRisk.mutate(data.rowVersion);
+          }}
+        >
+          <div className="field full">
+            <label htmlFor="er-title">Finding Title *</label>
+            <input id="er-title" value={editForm.title} onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="er-cat">Category</label>
+            <select id="er-cat" value={editForm.category} onChange={(e) => setEditForm({ ...editForm, category: e.target.value as RiskCategory })}>
+              {RISK_CATEGORIES.map((c) => <option key={c} value={c}>{formatEnum(c)}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="er-status">Status</label>
+            <select id="er-status" value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value as RiskFindingStatus })}>
+              {FINDING_STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
+            </select>
+          </div>
+          <div className="field full">
+            <label htmlFor="er-desc">Description *</label>
+            <textarea id="er-desc" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} />
+          </div>
+          <div className="field full">
+            <label htmlFor="er-rec">Recommended Corrective Action *</label>
+            <textarea id="er-rec" value={editForm.recommendedAction} onChange={(e) => setEditForm({ ...editForm, recommendedAction: e.target.value })} />
           </div>
         </form>
       </ModalDialog>

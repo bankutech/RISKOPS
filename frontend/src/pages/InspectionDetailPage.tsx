@@ -202,6 +202,18 @@ export function InspectionDetailPage() {
             <div><div className="kv-label">Type</div><div className="kv-value">{formatEnum(data.type)}</div></div>
             <div><div className="kv-label">Approved At</div><div className="kv-value">{formatDateTime(data.approvedAt)}</div></div>
             {data.scopeSummary && <div style={{ gridColumn: '1 / -1' }}><div className="kv-label">Scope</div><div className="kv-value">{data.scopeSummary}</div></div>}
+            {data.assets.length > 0 && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <div className="kv-label" style={{ marginBottom: 4 }}>Linked Facility Assets ({data.assets.length})</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {data.assets.map((a) => (
+                    <Link key={a.id} to={`/assets/${a.id}`} className="badge badge-neutral" style={{ textDecoration: 'none' }}>
+                      <span className="mono">{a.assetTag}</span> · {a.name}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
             {data.summaryNotes && <div style={{ gridColumn: '1 / -1' }}><div className="kv-label">Summary Notes</div><div className="kv-value">{data.summaryNotes}</div></div>}
             {data.reviewNotes && <div style={{ gridColumn: '1 / -1' }}><div className="kv-label">Review Notes</div><div className="kv-value">{data.reviewNotes}</div></div>}
           </div>

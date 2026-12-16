@@ -1,17 +1,33 @@
-import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Download } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Download, Pencil, Trash2 } from 'lucide-react';
 import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { AttachmentPanel, ErrorBanner, LoadingState } from '../components/UiPrimitives';
+import { AttachmentPanel, ErrorBanner, LoadingState, ModalDialog } from '../components/UiPrimitives';
 import { useToast } from '../components/ToastContext';
-import type { FacilityOverviewDto } from '../types/api';
+import type { FacilityDto, FacilityOverviewDto, FacilityStatus, FacilityType } from '../types/api';
 import { formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
+
+const FAC_TYPES: FacilityType[] = ['Manufacturing', 'Warehouse', 'ColdChain', 'ChemicalStorage', 'DataCenter', 'Utilities', 'OfficeCommercial', 'LogisticsHub'];
+const FAC_STATUSES: FacilityStatus[] = ['Active', 'Commissioning', 'UnderMaintenance', 'Inactive'];
 
 export function FacilityDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { isReadOnlyManagement } = useAuth();
+  const { isReadOnlyManagement, hasRole } = useAuth();
+  const isAdmin = hasRole('Administrator');
   const { notify } = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '', type: 'Manufacturing' as FacilityType, status: 'Active' as FacilityStatus,
+    addressLine: '', city: '', stateProvince: '', country: '', postalCode: '',
+    floorAreaSqMeters: '0', yearBuilt: '', occupantCount: '', primaryOperations: '', notes: '',
+  });
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['facility-overview', id],
@@ -19,11 +35,87 @@ export function FacilityDetailPage() {
     enabled: Boolean(id),
   });
 
+  const updateMutation = useMutation({
+    mutationFn: (rowVersion: string) =>
+      apiRequest<FacilityDto>(`/api/v1/facilities/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: editForm.name,
+          type: editForm.type,
+          status: editForm.status,
+          addressLine: editForm.addressLine,
+          city: editForm.city,
+          stateProvince: editForm.stateProvince,
+          country: editForm.country,
+          postalCode: editForm.postalCode,
+          floorAreaSqMeters: Number(editForm.floorAreaSqMeters),
+          yearBuilt: editForm.yearBuilt ? Number(editForm.yearBuilt) : null,
+          occupantCount: editForm.occupantCount ? Number(editForm.occupantCount) : null,
+          primaryOperations: editForm.primaryOperations || null,
+          notes: editForm.notes || null,
+          managerUserIds: null,
+          rowVersion,
+        }),
+      }),
+    onSuccess: () => {
+      notify('Facility updated', 'success');
+      setEditOpen(false);
+      setEditError(null);
+      void qc.invalidateQueries({ queryKey: ['facility-overview', id] });
+      void qc.invalidateQueries({ queryKey: ['facilities'] });
+      void qc.invalidateQueries({ queryKey: ['facility-options'] });
+    },
+    onError: (err) => setEditError(err instanceof Error ? err.message : 'Failed to update facility.'),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => apiRequest<void>(`/api/v1/facilities/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      notify('Facility deleted', 'success');
+      void qc.invalidateQueries({ queryKey: ['facilities'] });
+      void qc.invalidateQueries({ queryKey: ['facility-options'] });
+      navigate('/facilities');
+    },
+    onError: (err) => {
+      notify(err instanceof Error ? err.message : 'Failed to delete facility.', 'error');
+      setDeleteOpen(false);
+    },
+  });
+
   if (isLoading) return <LoadingState message="Loading facility overview..." />;
   if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
   if (!data) return null;
 
   const { facility } = data;
+
+  const openEdit = () => {
+    setEditError(null);
+    setEditForm({
+      name: facility.name,
+      type: facility.type,
+      status: facility.status,
+      addressLine: facility.addressLine,
+      city: facility.city,
+      stateProvince: facility.stateProvince,
+      country: facility.country,
+      postalCode: facility.postalCode,
+      floorAreaSqMeters: String(facility.floorAreaSqMeters),
+      yearBuilt: facility.yearBuilt ? String(facility.yearBuilt) : '',
+      occupantCount: facility.occupantCount ? String(facility.occupantCount) : '',
+      primaryOperations: facility.primaryOperations ?? '',
+      notes: facility.notes ?? '',
+    });
+    setEditOpen(true);
+  };
+
+  const submitEdit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editForm.name.trim() || !editForm.addressLine.trim() || !editForm.city.trim()) {
+      setEditError('Name, address, and city are required.');
+      return;
+    }
+    updateMutation.mutate(facility.rowVersion);
+  };
 
   return (
     <div>
@@ -37,7 +129,17 @@ export function FacilityDetailPage() {
             <span className="mono">{facility.code}</span> · {formatEnum(facility.type)} · {facility.city}, {facility.stateProvince}, {facility.country}
           </p>
         </div>
-        <div className="page-actions">
+        <div className="page-actions" style={{ flexWrap: 'wrap' }}>
+          {isAdmin && (
+            <>
+              <button type="button" className="btn" onClick={openEdit}>
+                <Pencil size={14} aria-hidden="true" /> Edit
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => setDeleteOpen(true)}>
+                <Trash2 size={14} aria-hidden="true" /> Delete
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="btn"
@@ -139,6 +241,99 @@ export function FacilityDetailPage() {
           </div>
         </div>
       </div>
+
+      <ModalDialog
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={`Edit Facility — ${facility.code}`}
+        size="lg"
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setEditOpen(false)}>Cancel</button>
+            <button type="submit" form="edit-fac-form" className="btn btn-primary" disabled={updateMutation.isPending}>
+              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
+            </button>
+          </>
+        }
+      >
+        {editError && <div className="alert alert-error" role="alert">{editError}</div>}
+        <form id="edit-fac-form" onSubmit={submitEdit} className="form-grid" noValidate>
+          <div className="field full">
+            <label htmlFor="ef-name">Facility Name *</label>
+            <input id="ef-name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-type">Type</label>
+            <select id="ef-type" value={editForm.type} onChange={(e) => setEditForm({ ...editForm, type: e.target.value as FacilityType })}>
+              {FAC_TYPES.map((t) => <option key={t} value={t}>{formatEnum(t)}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ef-status">Status</label>
+            <select id="ef-status" value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value as FacilityStatus })}>
+              {FAC_STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
+            </select>
+          </div>
+          <div className="field full">
+            <label htmlFor="ef-addr">Address Line *</label>
+            <input id="ef-addr" value={editForm.addressLine} onChange={(e) => setEditForm({ ...editForm, addressLine: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-city">City *</label>
+            <input id="ef-city" value={editForm.city} onChange={(e) => setEditForm({ ...editForm, city: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-state">State / Province</label>
+            <input id="ef-state" value={editForm.stateProvince} onChange={(e) => setEditForm({ ...editForm, stateProvince: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-country">Country</label>
+            <input id="ef-country" value={editForm.country} onChange={(e) => setEditForm({ ...editForm, country: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-postal">Postal Code</label>
+            <input id="ef-postal" value={editForm.postalCode} onChange={(e) => setEditForm({ ...editForm, postalCode: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-area">Floor Area (m²)</label>
+            <input id="ef-area" type="number" min="1" value={editForm.floorAreaSqMeters} onChange={(e) => setEditForm({ ...editForm, floorAreaSqMeters: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-year">Year Built</label>
+            <input id="ef-year" type="number" min="1800" max="2100" value={editForm.yearBuilt} onChange={(e) => setEditForm({ ...editForm, yearBuilt: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="ef-occ">Occupants</label>
+            <input id="ef-occ" type="number" min="0" value={editForm.occupantCount} onChange={(e) => setEditForm({ ...editForm, occupantCount: e.target.value })} />
+          </div>
+          <div className="field full">
+            <label htmlFor="ef-ops">Primary Operations</label>
+            <input id="ef-ops" value={editForm.primaryOperations} onChange={(e) => setEditForm({ ...editForm, primaryOperations: e.target.value })} />
+          </div>
+          <div className="field full">
+            <label htmlFor="ef-notes">Notes</label>
+            <textarea id="ef-notes" value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} />
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={`Delete ${facility.code}?`}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setDeleteOpen(false)}>Cancel</button>
+            <button type="button" className="btn btn-danger" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate()}>
+              {deleteMutation.isPending ? 'Deleting...' : 'Delete Facility'}
+            </button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 13 }}>
+          Permanently remove <strong>{facility.name}</strong>? Facilities with linked assets, inspections, or risk findings cannot be deleted — set status to <em>Inactive</em> instead.
+        </p>
+      </ModalDialog>
     </div>
   );
 }

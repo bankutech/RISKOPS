@@ -144,6 +144,16 @@ public sealed class InspectionsController : ControllerBase
         await validator.ValidateAndThrowAsync(request, cancellationToken);
         await _facilityAccess.EnsureFacilityAccessAsync(request.FacilityId, cancellationToken);
 
+        var idempotencyKey = CodeAndConcurrencyHelper.ValidateIdempotencyKey(
+            Request.Headers[CodeAndConcurrencyHelper.IdempotencyHeaderName].FirstOrDefault());
+        var cached = await CodeAndConcurrencyHelper.FindIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/inspections", idempotencyKey, cancellationToken);
+        if (cached is not null)
+        {
+            Response.Headers["X-Idempotent-Replay"] = "true";
+            return new ContentResult { StatusCode = StatusCodes.Status201Created, Content = cached, ContentType = "application/json" };
+        }
+
         if (!await _db.Facilities.AnyAsync(f => f.Id == request.FacilityId, cancellationToken))
             throw new NotFoundException("Facility", request.FacilityId);
 
@@ -151,13 +161,10 @@ public sealed class InspectionsController : ControllerBase
         if (!await _userDirectory.UserExistsInOrganizationAsync(leadId, _currentUser.OrganizationId, cancellationToken))
             throw new ValidationDomainException("Lead inspector not found in your organization.");
 
-        var number = await CodeAndConcurrencyHelper.NextInspectionNumberAsync(
-            _db, _currentUser.OrganizationId, request.ScheduledDate.Year, cancellationToken);
-
         var inspection = new Inspection
         {
             OrganizationId = _currentUser.OrganizationId,
-            InspectionNumber = number,
+            InspectionNumber = string.Empty,
             FacilityId = request.FacilityId,
             LeadInspectorId = leadId,
             Title = request.Title.Trim(),
@@ -205,14 +212,23 @@ public sealed class InspectionsController : ControllerBase
         }
 
         _db.Inspections.Add(inspection);
-        await _db.SaveChangesAsync(cancellationToken);
+        await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+            _db,
+            ct => CodeAndConcurrencyHelper.NextInspectionNumberAsync(_db, _currentUser.OrganizationId, request.ScheduledDate.Year, ct),
+            nextNumber => inspection.InspectionNumber = nextNumber,
+            cancellationToken);
 
         await _audit.LogAsync("Inspection.Created", nameof(Inspection), inspection.Id.ToString(),
             facilityId: inspection.FacilityId,
             newValue: new { inspection.InspectionNumber, inspection.Title, inspection.Type, inspection.Status },
             cancellationToken: cancellationToken);
 
-        return CreatedAtAction(nameof(GetInspection), new { id = inspection.Id }, await LoadDetailAsync(inspection.Id, cancellationToken));
+        var dto = await LoadDetailAsync(inspection.Id, cancellationToken);
+        await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/inspections", idempotencyKey,
+            StatusCodes.Status201Created, dto, cancellationToken);
+
+        return CreatedAtAction(nameof(GetInspection), new { id = inspection.Id }, dto);
     }
 
     [HttpPut("{id:guid}")]
@@ -229,6 +245,8 @@ public sealed class InspectionsController : ControllerBase
             .Include(i => i.InspectionAssets)
             .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
         if (!InspectionWorkflow.CanEditDetails(inspection.Status))
             throw new ConflictException($"Inspection in status '{inspection.Status}' cannot be edited.", "inspection_locked");
@@ -287,6 +305,8 @@ public sealed class InspectionsController : ControllerBase
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
 
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
+
         if (!InspectionWorkflow.CanEditDetails(inspection.Status))
             throw new ConflictException("Checklist items can only be modified while Draft or In Progress.");
 
@@ -331,6 +351,8 @@ public sealed class InspectionsController : ControllerBase
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
 
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
+
         if (!InspectionWorkflow.CanEditDetails(inspection.Status))
             throw new ConflictException("Checklist items can only be modified while Draft or In Progress.");
 
@@ -364,6 +386,7 @@ public sealed class InspectionsController : ControllerBase
     {
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
         if (!InspectionWorkflow.CanEditDetails(inspection.Status))
             throw new ConflictException("Checklist items can only be deleted while Draft or In Progress.");
 
@@ -384,6 +407,7 @@ public sealed class InspectionsController : ControllerBase
     {
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
         var prev = inspection.Status;
         InspectionWorkflow.EnsureTransition(prev, InspectionStatus.InProgress);
@@ -409,6 +433,7 @@ public sealed class InspectionsController : ControllerBase
             .Include(i => i.Items)
             .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
         var prev = inspection.Status;
         InspectionWorkflow.EnsureTransition(prev, InspectionStatus.Submitted);
@@ -438,6 +463,7 @@ public sealed class InspectionsController : ControllerBase
     {
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
         var prev = inspection.Status;
         InspectionWorkflow.EnsureTransition(prev, InspectionStatus.UnderReview);
@@ -465,6 +491,7 @@ public sealed class InspectionsController : ControllerBase
 
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
         var prev = inspection.Status;
         InspectionWorkflow.EnsureTransition(prev, InspectionStatus.InProgress);
@@ -491,6 +518,7 @@ public sealed class InspectionsController : ControllerBase
     {
         var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
         var prev = inspection.Status;
         InspectionWorkflow.EnsureTransition(prev, InspectionStatus.Approved);

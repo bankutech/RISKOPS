@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Paperclip, Trash2, Upload, X } from 'lucide-react';
-import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
+import { apiRequest, ApiError, buildQuery, downloadAuthorizedFile } from '../api/client';
 import type { AttachmentDto, AttachmentEntityType, MatrixCellDto } from '../types/api';
 import { formatBytes, formatDateTime } from '../utils/format';
 import { useToast } from './ToastContext';
@@ -161,9 +161,17 @@ export function EmptyState({ title, description, action }: { title: string; desc
 
 export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const message = error instanceof Error ? error.message : 'An unexpected error occurred.';
+  const correlationId = error instanceof ApiError ? error.correlationId : undefined;
   return (
-    <div className="alert alert-error" role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-      <span>{message}</span>
+    <div className="alert alert-error" role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+      <div>
+        <span>{message}</span>
+        {correlationId && (
+          <div className="mono" style={{ fontSize: 11, opacity: 0.85, marginTop: 2 }}>
+            Reference ID: {correlationId}
+          </div>
+        )}
+      </div>
       {onRetry && (
         <button type="button" className="btn btn-sm" onClick={onRetry}>
           Retry

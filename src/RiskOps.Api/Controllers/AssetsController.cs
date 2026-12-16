@@ -201,12 +201,11 @@ public sealed class AssetsController : ControllerBase
             .FirstOrDefaultAsync(f => f.Id == request.FacilityId, cancellationToken)
             ?? throw new NotFoundException("Facility", request.FacilityId);
 
-        var tag = await CodeAndConcurrencyHelper.NextAssetTagAsync(_db, _currentUser.OrganizationId, cancellationToken);
         var asset = new Asset
         {
             OrganizationId = _currentUser.OrganizationId,
             FacilityId = request.FacilityId,
-            AssetTag = tag,
+            AssetTag = string.Empty,
             Name = request.Name.Trim(),
             Category = request.Category,
             Status = request.Status,
@@ -221,7 +220,11 @@ public sealed class AssetsController : ControllerBase
         };
 
         _db.Assets.Add(asset);
-        await _db.SaveChangesAsync(cancellationToken);
+        await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+            _db,
+            ct => CodeAndConcurrencyHelper.NextAssetTagAsync(_db, _currentUser.OrganizationId, ct),
+            nextTag => asset.AssetTag = nextTag,
+            cancellationToken);
 
         await _audit.LogAsync("Asset.Created", nameof(Asset), asset.Id.ToString(),
             facilityId: asset.FacilityId,
@@ -340,7 +343,16 @@ public sealed class AssetsController : ControllerBase
         }
 
         _db.Assets.Remove(asset);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            throw new ConflictException(
+                "Cannot delete an asset because dependent records were concurrently linked. Mark it Decommissioned instead.",
+                "asset_has_dependencies");
+        }
 
         await _audit.LogAsync("Asset.Deleted", nameof(Asset), id.ToString(),
             facilityId: asset.FacilityId, previousValue: new { asset.AssetTag, asset.Name }, cancellationToken: cancellationToken);

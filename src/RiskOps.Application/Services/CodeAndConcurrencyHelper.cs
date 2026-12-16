@@ -1,11 +1,119 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using RiskOps.Application.Abstractions;
 using RiskOps.Domain.Common;
+using RiskOps.Domain.Entities;
 
 namespace RiskOps.Application.Services;
 
 public static class CodeAndConcurrencyHelper
 {
+    public const string IdempotencyHeaderName = "Idempotency-Key";
+    private static readonly JsonSerializerOptions IdempotencyJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        var msg = ex.InnerException?.Message ?? ex.Message;
+        return msg.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("duplicate key", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("Cannot insert duplicate key", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("violation of UNIQUE KEY", StringComparison.OrdinalIgnoreCase)
+               || msg.Contains("2601")
+               || msg.Contains("2627");
+    }
+
+    /// <summary>
+    /// Retries SaveChangesAsync when concurrent inserts collide on a unique human-readable code index
+    /// (e.g. FAC-0006, RSK-2026-0017). Non-unique database errors propagate immediately.
+    /// </summary>
+    public static async Task SaveWithUniqueCodeRetryAsync(
+        IRiskOpsDbContext db,
+        Func<CancellationToken, Task<string>> generateCodeAsync,
+        Action<string> assignCode,
+        CancellationToken ct,
+        int maxAttempts = 3)
+    {
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            var code = await generateCodeAsync(ct);
+            assignCode(code);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            catch (DbUpdateException ex) when (attempt < maxAttempts && IsUniqueConstraintViolation(ex))
+            {
+                // Regenerate the next sequential code on the next loop iteration.
+            }
+        }
+    }
+
+    public static string? ValidateIdempotencyKey(string? rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey)) return null;
+        var trimmed = rawKey.Trim();
+        if (trimmed.Length > 128)
+            throw new ValidationDomainException("Idempotency-Key header must be 128 characters or fewer.");
+        return trimmed;
+    }
+
+    public static async Task<string?> FindIdempotentResponseAsync(
+        IRiskOpsDbContext db,
+        Guid orgId,
+        Guid userId,
+        string routeKey,
+        string? idempotencyKey,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(idempotencyKey)) return null;
+        var cutoff = DateTime.UtcNow.AddHours(-24);
+        return await db.IdempotencyRecords.AsNoTracking()
+            .Where(r => r.OrganizationId == orgId &&
+                        r.UserId == userId &&
+                        r.RouteKey == routeKey &&
+                        r.IdempotencyKey == idempotencyKey &&
+                        r.CreatedAt >= cutoff)
+            .Select(r => r.ResponseJson)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    public static async Task StoreIdempotentResponseAsync<TPayload>(
+        IRiskOpsDbContext db,
+        Guid orgId,
+        Guid userId,
+        string routeKey,
+        string? idempotencyKey,
+        int statusCode,
+        TPayload payload,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(idempotencyKey)) return;
+        db.IdempotencyRecords.Add(new IdempotencyRecord
+        {
+            OrganizationId = orgId,
+            UserId = userId,
+            RouteKey = routeKey,
+            IdempotencyKey = idempotencyKey,
+            StatusCode = statusCode,
+            ResponseJson = JsonSerializer.Serialize(payload, IdempotencyJsonOptions),
+            CreatedAt = DateTime.UtcNow
+        });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            // Parallel duplicate request already persisted the idempotency record.
+        }
+    }
+
     public static string EncodeRowVersion(byte[]? rowVersion) =>
         rowVersion is { Length: > 0 } ? Convert.ToBase64String(rowVersion) : string.Empty;
 

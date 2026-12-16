@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using RiskOps.Application.Common;
 using RiskOps.Application.DTOs;
@@ -410,5 +411,175 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
             var verifyResp = await maintClient.PostAsJsonAsync($"/api/v1/actions/{actions.Items[0].Id}/verify", new VerifyActionRequest("Self approve"));
             Assert.Equal(HttpStatusCode.Forbidden, verifyResp.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task IdempotencyKey_ReplaysCreatedRiskWithoutCreatingDuplicate()
+    {
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _ = engClient;
+
+        var facs = await engClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+
+        var key = $"risk-idem-{Guid.NewGuid():N}";
+        var payload = new CreateRiskFindingRequest(
+            facs.Items[0].Id, null, null, null,
+            "Idempotency Test Finding", "Verifies replay safety.",
+            RiskCategory.FireProtection, 3, 4, "Initial rationale.", null, "Test action.");
+
+        using var req1 = new HttpRequestMessage(HttpMethod.Post, "/api/v1/risks") { Content = JsonContent.Create(payload) };
+        req1.Headers.Add("Idempotency-Key", key);
+        var resp1 = await engClient.SendAsync(req1);
+        Assert.Equal(HttpStatusCode.Created, resp1.StatusCode);
+        var first = await resp1.Content.ReadFromJsonAsync<RiskFindingDetailDto>(JsonOpts);
+        Assert.NotNull(first);
+
+        using var req2 = new HttpRequestMessage(HttpMethod.Post, "/api/v1/risks") { Content = JsonContent.Create(payload) };
+        req2.Headers.Add("Idempotency-Key", key);
+        var resp2 = await engClient.SendAsync(req2);
+        Assert.Equal(HttpStatusCode.Created, resp2.StatusCode);
+        Assert.True(resp2.Headers.Contains("X-Idempotent-Replay"));
+        var second = await resp2.Content.ReadFromJsonAsync<RiskFindingDetailDto>(JsonOpts);
+        Assert.NotNull(second);
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(first.FindingCode, second.FindingCode);
+
+        // Overlong key rejected with 400
+        using var badReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/risks") { Content = JsonContent.Create(payload) };
+        badReq.Headers.Add("Idempotency-Key", new string('x', 129));
+        Assert.Equal(HttpStatusCode.BadRequest, (await engClient.SendAsync(badReq)).StatusCode);
+    }
+
+    [Fact]
+    public async Task OpenApiDocument_IncludesBearerSchemeAndProtectedOperationRequirements()
+    {
+        using var client = _factory.CreateClient();
+        var resp = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("components").GetProperty("securitySchemes").TryGetProperty("Bearer", out _));
+
+        var facGet = root.GetProperty("paths").GetProperty("/api/v1/facilities").GetProperty("get");
+        Assert.True(facGet.TryGetProperty("security", out var facSec));
+        Assert.Contains("Bearer", facSec.ToString());
+
+        var loginPost = root.GetProperty("paths").GetProperty("/api/v1/auth/login").GetProperty("post");
+        Assert.False(loginPost.TryGetProperty("security", out _));
+    }
+
+    [Fact]
+    public async Task ChangePassword_RevokesOldTokensAndEnforcesNewPassword()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _1 = adminClient;
+
+        var email = $"pwtest-{Guid.NewGuid():N}@apexindustrial.demo";
+        var initialPw = RiskOpsWebAppFactory.TestDemoPassword;
+        var newPw = "Updated#Pass9876!";
+
+        var createUserResp = await adminClient.PostAsJsonAsync("/api/v1/admin/users",
+            new CreateUserRequest(email, "Password Test User", "Engineer", initialPw, [RoleNames.RiskEngineer], []));
+        Assert.Equal(HttpStatusCode.Created, createUserResp.StatusCode);
+
+        var userClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        using var _2 = userClient;
+        var login1 = await userClient.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, initialPw));
+        Assert.Equal(HttpStatusCode.OK, login1.StatusCode);
+        var auth1 = await login1.Content.ReadFromJsonAsync<AuthResponse>(JsonOpts);
+        userClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth1!.AccessToken);
+
+        // Save refresh cookie before change-password clears it
+        var setCookie = login1.Headers.GetValues("Set-Cookie").First(c => c.StartsWith("riskops_refresh="));
+        var oldCookiePair = setCookie.Split(';', 2)[0];
+
+        var changeResp = await userClient.PostAsJsonAsync("/api/v1/auth/change-password", new ChangePasswordRequest(initialPw, newPw));
+        Assert.Equal(HttpStatusCode.NoContent, changeResp.StatusCode);
+
+        // Old refresh token must be revoked on the server
+        using var replayClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var refreshReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        refreshReq.Headers.Add("Cookie", oldCookiePair);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await replayClient.SendAsync(refreshReq)).StatusCode);
+
+        // Old password fails, new password succeeds
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await replayClient.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, initialPw))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await replayClient.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, newPw))).StatusCode);
+    }
+
+    [Fact]
+    public async Task AssetUpdateAndDelete_EnforceConcurrencyAndCleanRemoval()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _ = adminClient;
+
+        var facResp = await adminClient.PostAsJsonAsync("/api/v1/facilities", new CreateFacilityRequest(
+            "Temporary Test Depot", FacilityType.Warehouse, FacilityStatus.Active,
+            "1 Test Way", "Pune", "Maharashtra", "India", "411001", 1000m, 2024, 10, null, null, null));
+        Assert.Equal(HttpStatusCode.Created, facResp.StatusCode);
+        var fac = await facResp.Content.ReadFromJsonAsync<FacilityDto>(JsonOpts);
+
+        var assetResp = await adminClient.PostAsJsonAsync("/api/v1/assets", new CreateAssetRequest(
+            fac!.Id, "Spare Jockey Pump", AssetCategory.FireProtection, AssetStatus.Operational,
+            AssetCriticality.Medium, "Grundfos", "CR-10", "SN-TMP-1", "Pump House", null, null, null));
+        Assert.Equal(HttpStatusCode.Created, assetResp.StatusCode);
+        var asset = await assetResp.Content.ReadFromJsonAsync<AssetDto>(JsonOpts);
+
+        var staleToken = Convert.ToBase64String(Guid.NewGuid().ToByteArray());
+        var conflictResp = await adminClient.PutAsJsonAsync($"/api/v1/assets/{asset!.Id}", new UpdateAssetRequest(
+            "Updated Pump", asset.Category, asset.Status, asset.Criticality,
+            asset.Manufacturer, asset.Model, asset.SerialNumber, asset.LocationWithinFacility,
+            null, null, null, staleToken));
+        Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
+
+        var okResp = await adminClient.PutAsJsonAsync($"/api/v1/assets/{asset.Id}", new UpdateAssetRequest(
+            "Updated Pump", asset.Category, AssetStatus.Degraded, asset.Criticality,
+            asset.Manufacturer, asset.Model, asset.SerialNumber, asset.LocationWithinFacility,
+            null, null, "Vibration check pending.", asset.RowVersion));
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await adminClient.DeleteAsync($"/api/v1/assets/{asset.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await adminClient.DeleteAsync($"/api/v1/facilities/{fac.Id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task OverdueEscalationWorker_PrunesExpiredIdempotencyRecords()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+        var orgId = db.Organizations.First().Id;
+        var userId = db.Users.First().Id;
+
+        var oldKey = $"old-{Guid.NewGuid():N}";
+        var freshKey = $"fresh-{Guid.NewGuid():N}";
+        db.IdempotencyRecords.AddRange(
+            new RiskOps.Domain.Entities.IdempotencyRecord
+            {
+                OrganizationId = orgId, UserId = userId, RouteKey = "POST:/api/v1/risks",
+                IdempotencyKey = oldKey, StatusCode = 201, ResponseJson = "{}",
+                CreatedAt = DateTime.UtcNow.AddHours(-30)
+            },
+            new RiskOps.Domain.Entities.IdempotencyRecord
+            {
+                OrganizationId = orgId, UserId = userId, RouteKey = "POST:/api/v1/risks",
+                IdempotencyKey = freshKey, StatusCode = 201, ResponseJson = "{}",
+                CreatedAt = DateTime.UtcNow.AddHours(-1)
+            });
+        await db.SaveChangesAsync();
+
+        var worker = new RiskOps.Infrastructure.Services.OverdueEscalationBackgroundService(
+            _factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Options.Options.Create(new OverdueEscalationOptions { Enabled = true, IntervalMinutes = 30 }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RiskOps.Infrastructure.Services.OverdueEscalationBackgroundService>.Instance);
+        await worker.RunEscalationPassAsync(CancellationToken.None);
+
+        using var verifyScope = _factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+        Assert.False(verifyDb.IdempotencyRecords.IgnoreQueryFilters().Any(r => r.IdempotencyKey == oldKey));
+        Assert.True(verifyDb.IdempotencyRecords.IgnoreQueryFilters().Any(r => r.IdempotencyKey == freshKey));
     }
 }

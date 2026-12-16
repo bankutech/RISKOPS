@@ -53,3 +53,17 @@ public class RefreshToken : BaseEntity
 
     public bool IsActive => RevokedAt is null && DateTime.UtcNow < ExpiresAt;
 }
+
+/// <summary>
+/// Optional idempotency record for safely retrying field creation requests over unreliable networks.
+/// </summary>
+public class IdempotencyRecord : BaseEntity, ITenantEntity
+{
+    public Guid OrganizationId { get; set; }
+    public Guid UserId { get; set; }
+    public string RouteKey { get; set; } = string.Empty;
+    public string IdempotencyKey { get; set; } = string.Empty;
+    public int StatusCode { get; set; }
+    public string ResponseJson { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

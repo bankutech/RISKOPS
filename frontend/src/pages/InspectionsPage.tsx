@@ -6,7 +6,7 @@ import { apiRequest, buildQuery } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
-import type { FacilityOptionDto, InspectionDetailDto, InspectionStatus, InspectionSummaryDto, InspectionType, PagedResult } from '../types/api';
+import type { AssetDto, FacilityOptionDto, InspectionDetailDto, InspectionStatus, InspectionSummaryDto, InspectionType, PagedResult } from '../types/api';
 import { formatDate, formatEnum, inspectionBadgeClass } from '../utils/format';
 import { useDebouncedValue } from '../utils/hooks';
 
@@ -35,13 +35,26 @@ export function InspectionsPage() {
     type: 'Scheduled' as InspectionType,
     scheduledDate: new Date().toISOString().slice(0, 10),
     scopeSummary: '',
+    assetIds: [] as string[],
     populateDefaultChecklist: true,
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const [idemKey, setIdemKey] = useState('');
 
   const { data: facilities } = useQuery({
     queryKey: ['facility-options'],
     queryFn: () => apiRequest<FacilityOptionDto[]>('/api/v1/facilities/options'),
+  });
+
+  const selectedFacilityId = form.facilityId || facilities?.[0]?.id || '';
+  const { data: facilityAssets } = useQuery({
+    queryKey: ['inspection-facility-assets', selectedFacilityId],
+    queryFn: ({ signal }) =>
+      apiRequest<PagedResult<AssetDto>>(
+        `/api/v1/assets${buildQuery({ facilityId: selectedFacilityId, pageSize: 100 })}`,
+        { signal },
+      ),
+    enabled: modalOpen && Boolean(selectedFacilityId),
   });
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -57,12 +70,14 @@ export function InspectionsPage() {
     mutationFn: () =>
       apiRequest<InspectionDetailDto>('/api/v1/inspections', {
         method: 'POST',
+        headers: idemKey ? { 'Idempotency-Key': idemKey } : undefined,
         body: JSON.stringify({
-          facilityId: form.facilityId || facilities?.[0]?.id,
+          facilityId: selectedFacilityId,
           title: form.title,
           type: form.type,
           scheduledDate: new Date(form.scheduledDate).toISOString(),
           scopeSummary: form.scopeSummary || null,
+          assetIds: form.assetIds,
           populateDefaultChecklist: form.populateDefaultChecklist,
         }),
       }),
@@ -97,7 +112,15 @@ export function InspectionsPage() {
           <p className="page-subtitle">Lifecycle: Draft → In Progress → Submitted → Under Review → Approved</p>
         </div>
         {canCreate && (
-          <button type="button" className="btn btn-primary" onClick={() => setModalOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setFormError(null);
+              setIdemKey(typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+              setModalOpen(true);
+            }}
+          >
             <Plus size={14} aria-hidden="true" /> New Inspection
           </button>
         )}
@@ -179,10 +202,45 @@ export function InspectionsPage() {
         <form id="create-insp-form" onSubmit={handleCreate} className="form-grid" noValidate>
           <div className="field full">
             <label htmlFor="ins-fac">Facility *</label>
-            <select id="ins-fac" value={form.facilityId || facilities?.[0]?.id || ''} onChange={(e) => setForm({ ...form, facilityId: e.target.value })}>
+            <select
+              id="ins-fac"
+              value={selectedFacilityId}
+              onChange={(e) => setForm({ ...form, facilityId: e.target.value, assetIds: [] })}
+            >
               {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
             </select>
           </div>
+          {facilityAssets && facilityAssets.items.length > 0 && (
+            <fieldset className="field full" style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
+              <legend style={{ fontSize: 12, fontWeight: 600, padding: '0 4px' }}>
+                Scope Assets (optional — {form.assetIds.length} selected)
+              </legend>
+              <div style={{ maxHeight: 140, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {facilityAssets.items.map((a) => {
+                  const checked = form.assetIds.includes(a.id);
+                  return (
+                    <label key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 400, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        style={{ width: 'auto' }}
+                        checked={checked}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            assetIds: e.target.checked
+                              ? [...prev.assetIds, a.id]
+                              : prev.assetIds.filter((x) => x !== a.id),
+                          }))
+                        }
+                      />
+                      <span className="mono" style={{ fontSize: 11.5 }}>{a.assetTag}</span>
+                      <span>{a.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
           <div className="field full">
             <label htmlFor="ins-title">Inspection Title *</label>
             <input id="ins-title" required placeholder="e.g., Q4 Fire Protection & Switchgear Survey" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />

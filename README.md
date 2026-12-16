@@ -124,13 +124,15 @@ All permissions are enforced on the backend via ASP.NET Core Identity roles, ten
 - **Upload Hardening:** Extension allowlist (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.txt`, `.csv`), magic-byte header verification (blocks spoofed executables), 10 MB cap, random GUID storage keys outside webroot, orphan-file rollback if DB save fails, `X-Content-Type-Options: nosniff` downloads.
 - **Append-Only Persistence Guard:** `AuditLogs`, `RiskAssessments`, and `ActionHistory` expose zero edit/delete endpoints and are blocked from `Modified`/`Deleted` states inside `AuditSaveChangesInterceptor`.
 - **Partitioned Rate Limiting & Safe Errors:** Per-IP (`auth`) and per-user/IP (`uploads`) fixed-window limiters; RFC 9457 `ProblemDetails` global exception handler with correlation IDs and zero stack-trace leakage.
-- **Zero Vulnerable NuGet Packages:** `dotnet list RiskOps.sln package --vulnerable --include-transitive` reports **0 advisories** across all 6 projects (explicitly pinned `Microsoft.Bcl.Cryptography` `10.0.16` and `System.Text.Json` `11.0.1`).
+- **Zero Vulnerable & Fully Pinned NuGet Packages:** Every package reference is explicitly pinned (no `*` wildcards); `dotnet list RiskOps.sln package --vulnerable --include-transitive` reports **0 advisories** across all 6 projects (including `Azure.Identity 1.21.0`, `Microsoft.Bcl.Cryptography 10.0.16`, and `System.Text.Json 11.0.1`).
+- **Recursive Audit Redaction & Defense-in-Depth Auth:** `AuditService` recursively redacts sensitive keys inside nested JSON objects/arrays; every mutating inspection/action endpoint enforces `EnsureFacilityAccessAsync`; `ErrorBanner` displays `correlationId` for end-to-end supportability.
 
 ### Performance & Scalability
 - **Eliminated EF Core Cartesian Blowup & N+1 Queries:** Added `.AsSplitQuery()` on multi-collection detail loads, SQL `Select(...)` count projections on list endpoints, SQL `GroupBy` aggregates on facility summaries, narrow scalar projections on dashboards/reports, and batched `GetExistingActiveUserIdsAsync` manager validation.
 - **Indexed Code Generation & Background Maintenance:** Prefix `ORDER BY DESC LIMIT 1` sequence lookups replace full-table scans; targeted composite indexes (`002_AddPerformanceIndexes.sql`) cover overdue escalation sweeps and >30-day expired `RefreshTokens` `ExecuteDeleteAsync` pruning.
-- **Bounded Memory & Concurrency:** `SemaphoreSlim(3, 3)` gates concurrent native Skia PDF renders; CSV exports capped at `5,000` rows with truncation metadata.
-- **Measured Frontend Code Splitting:** Converting 15 authenticated routes to `React.lazy` + `Suspense` reduced the Vite entry bundle from **`381.33 kB` (`100.01 kB` gzip)** to **`250.33 kB` (`77.41 kB` gzip)** (**−34.4%**), and kept the **`407.45 kB` Recharts chunk** strictly off `/login` and all non-chart CRUD routes. All 6 search inputs use `useDebouncedValue` (250 ms) with React Query `AbortSignal` cancellation; `AttachmentPanel` cancels stale requests with `AbortController`.
+- **Concurrent Code-Gen Retry & Optional Idempotency:** `SaveWithUniqueCodeRetryAsync` retries up to 3 attempts on unique-index code collisions across Facilities, Assets, Inspections, Risks, and Actions; critical `POST` endpoints (`/inspections`, `/risks`, `/actions`) accept an optional `Idempotency-Key` header (`<= 128` chars) backed by SQL `IdempotencyRecords` (24h retention pruned by `OverdueEscalationBackgroundService`).
+- **Bounded Memory & Concurrency:** `SemaphoreSlim(3, 3)` gates concurrent native Skia PDF renders with a 10-second wait timeout (returns HTTP `503` + `Retry-After: 5` instead of hanging); CSV exports capped at `5,000` rows with truncation metadata.
+- **Measured Frontend Code Splitting:** Converting 15 authenticated routes to `React.lazy` + `Suspense` reduced the Vite entry bundle from **`381.33 kB` (`100.01 kB` gzip)** to **`254.59 kB` (`78.53 kB` gzip)** (**−33.2%**), and kept the **`407.45 kB` Recharts chunk** strictly off `/login` and all non-chart CRUD routes. All 6 search inputs use `useDebouncedValue` (250 ms) with React Query `AbortSignal` cancellation; `AttachmentPanel` cancels stale requests with `AbortController`.
 
 ### Accessibility & UI Craft
 - Calm enterprise design system (dark slate-graphite navigation rail, neutral light content surfaces, crisp hairline borders, tabular numerals).
@@ -150,7 +152,7 @@ RISKOPS/
 │   └── RiskOps.Api/                # /api/v1 controllers, middleware, OpenAPI + Swagger UI, health checks
 ├── tests/
 │   ├── RiskOps.Tests.Unit/         # 52 xUnit tests (scoring, workflows, uploads, CSV, code helpers)
-│   └── RiskOps.Tests.Integration/  # 12 WebApplicationFactory tests (auth, tenants, RBAC, vertical slice, PDF, audit, headers, concurrency)
+│   └── RiskOps.Tests.Integration/  # 17 WebApplicationFactory tests (auth, pw-change, tenants, RBAC, vertical slice, idempotency, OpenAPI, PDF, audit, concurrency)
 ├── frontend/
 │   ├── src/api/                    # Typed fetch client (in-memory JWT + silent refresh)
 │   ├── src/auth/                   # AuthContext & role helpers
@@ -158,12 +160,13 @@ RISKOPS/
 │   ├── src/pages/                  # 16 lazy-loaded enterprise pages
 │   ├── src/styles/                 # Custom modern CSS design system (tokens.css, global.css)
 │   ├── src/utils/                  # Formatting & useDebouncedValue hook
-│   └── src/test/                   # 7 Vitest + React Testing Library tests
+│   └── src/test/                   # 10 Vitest + React Testing Library tests
 ├── infra/
-│   ├── main.bicep                  # Azure IaC template (template only — not deployed)
+│   ├── main.bicep                  # Azure IaC template (Key Vault + Managed Identity RBAC — not deployed)
 │   └── sql/
 │       ├── 001_InitialCreate.sql   # Initial SQL Server T-SQL migration script
 │       ├── 002_AddPerformanceIndexes.sql # Additive index migration script
+│       ├── 003_AddIdempotencyRecords.sql # Optional Idempotency-Key table migration script
 │       └── full_idempotent.sql     # Complete idempotent SQL Server DDL script
 ├── scripts/
 │   └── setup-dev-secrets.ps1       # Configures local dotnet user-secrets (never committed)
@@ -252,12 +255,12 @@ npm test
 
 | Suite / Check | Last Verified Result |
 |---|---|
-| `RiskOps.Tests.Unit` (xUnit) | **52 / 52 passed** (`2 s`) |
-| `RiskOps.Tests.Integration` (xUnit + `WebApplicationFactory`) | **12 / 12 passed** (`11 s`) |
-| `frontend` Vitest + React Testing Library | **7 / 7 passed** (`2.99 s`) |
-| `frontend` `tsc -b && vite build` | **0 errors** (`4.42 s`, entry JS `251.22 kB`) |
+| `RiskOps.Tests.Unit` (xUnit) | **52 / 52 passed** (`633 ms`) |
+| `RiskOps.Tests.Integration` (xUnit + `WebApplicationFactory`) | **17 / 17 passed** (`26 s`) |
+| `frontend` Vitest + React Testing Library | **10 / 10 passed** (`8.80 s`) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`11.18 s`, entry JS `254.59 kB` / `78.53 kB` gzip) |
 | NuGet transitive vulnerability audit | **0 vulnerable packages** across all 6 projects |
-| SQL Server EF Core migrations & idempotent scripts | `001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `full_idempotent.sql` generated & inspected |
+| SQL Server EF Core migrations & idempotent scripts | `001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `003_AddIdempotencyRecords.sql`, `full_idempotent.sql` generated & inspected |
 
 > **Honest Verification Scope:** On the Windows 11 ARM64 development host used to build this repository, no live SQL Server engine was running. Integration tests execute against an isolated **SQLite in-memory** database strictly inside `RiskOpsWebAppFactory` (the runtime API supports **SQL Server exclusively**). Live `dotnet ef database update`, `/health/ready`, SQL Server execution plans, interactive browser screenshots, and live Azure deployment have **not** been executed yet. See [docs/testing.md](docs/testing.md).
 
@@ -268,7 +271,7 @@ npm test
 - **Interactive API Reference:** `/swagger` (Swagger UI) and `/openapi/v1.json` (OpenAPI 3.1) when running in Development or with `OpenApi:Enabled=true`.
 - **Health Probes:** `/health/live` (liveness) and `/health/ready` (readiness incl. DB check).
 - **Sample Requests:** [src/RiskOps.Api/RiskOps.Api.http](src/RiskOps.Api/RiskOps.Api.http) works directly with VS Code REST Client.
-- **Azure Infrastructure:** [infra/main.bicep](infra/main.bicep) defines App Service (Linux `.NET 10`), Azure SQL Database, private Blob Storage, Application Insights + Log Analytics, and Static Web Apps. **No cloud resources have been provisioned.** See [docs/deployment-azure.md](docs/deployment-azure.md) for deployment commands and Key Vault/Managed Identity hardening guidance.
+- **Azure Infrastructure:** [infra/main.bicep](infra/main.bicep) defines App Service (Linux `.NET 10`, System-Assigned Managed Identity), Azure Key Vault (RBAC, `@Microsoft.KeyVault` references), Azure SQL Database, private Blob Storage (`allowSharedKeyAccess: false`, RBAC `Storage Blob Data Contributor`), Application Insights + Log Analytics, and Static Web Apps. **No cloud resources have been provisioned, and Bicep has not been compiled with `az bicep build` because Azure CLI is not installed locally.** See [docs/deployment-azure.md](docs/deployment-azure.md).
 
 ---
 
@@ -286,14 +289,13 @@ npm test
 ## Licensing & Known Limitations
 
 - **QuestPDF:** Configured under `LicenseType.Community` (free for individuals, educational/portfolio projects, open-source, and organizations under \$1M USD annual gross revenue). Larger commercial organizations require a QuestPDF Professional/Enterprise license.
-- **Deferred Scaling Items:** Leading-wildcard `LIKE '%term%'` search (upgrade to SQL Server Full-Text Search at >100k rows); `Next*CodeAsync` max-lookup codes (guarded by unique indexes; replace with SQL Server `SEQUENCE` under heavy write bursts); synchronous PDF rendering (currently bounded by `SemaphoreSlim(3, 3)` and row caps; move to background queue + Blob storage for large portfolios).
+- **Deferred Scaling Items:** Leading-wildcard `LIKE '%term%'` search (upgrade to SQL Server Full-Text Search at >100k rows); `Next*CodeAsync` max-lookup codes (guarded by unique indexes + 3-attempt retry; replace with SQL Server `SEQUENCE` under heavy write bursts); synchronous PDF rendering (currently bounded by `SemaphoreSlim(3, 3)` with 10s wait / `503 Retry-After: 5`; move to background queue + Blob storage for large portfolios).
 
 ---
 
 ## Future Roadmap
 
 1. Verify migrations, execution plans, and `/health/ready` against a live SQL Server / Azure SQL Database instance and capture application screenshots in `docs/screenshots/`.
-2. Add Playwright browser E2E tests covering login, inspection approval, risk reassessment, and CAPA closure flows.
-3. Harden `infra/main.bicep` with Azure Key Vault references and User-Assigned Managed Identity for SQL & Blob access.
-4. Add `Idempotency-Key` support on critical field-submission `POST` endpoints.
-5. Offload large executive PDF exports to an asynchronous background job queue.
+2. Compile `infra/main.bicep` with `az bicep build` in CI and test deployment to a staging resource group.
+3. Add Playwright browser E2E tests covering login, inspection approval, risk reassessment, and CAPA closure flows.
+4. Offload large executive PDF exports to an asynchronous background job queue.

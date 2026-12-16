@@ -169,6 +169,16 @@ public sealed class ActionsController : ControllerBase
 
         await _facilityAccess.EnsureFacilityAccessAsync(finding.FacilityId, cancellationToken);
 
+        var idempotencyKey = CodeAndConcurrencyHelper.ValidateIdempotencyKey(
+            Request.Headers[CodeAndConcurrencyHelper.IdempotencyHeaderName].FirstOrDefault());
+        var cached = await CodeAndConcurrencyHelper.FindIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/actions", idempotencyKey, cancellationToken);
+        if (cached is not null)
+        {
+            Response.Headers["X-Idempotent-Replay"] = "true";
+            return new ContentResult { StatusCode = StatusCodes.Status201Created, Content = cached, ContentType = "application/json" };
+        }
+
         if (request.AssignedToUserId.HasValue &&
             !await _userDirectory.UserExistsInOrganizationAsync(request.AssignedToUserId.Value, _currentUser.OrganizationId, cancellationToken))
         {
@@ -178,12 +188,11 @@ public sealed class ActionsController : ControllerBase
         var now = DateTime.UtcNow;
         var initialStatus = request.AssignedToUserId.HasValue ? CorrectiveActionStatus.Assigned : CorrectiveActionStatus.Open;
         var dueUtc = request.DueDate.ToUniversalTime();
-        var code = await CodeAndConcurrencyHelper.NextActionCodeAsync(_db, _currentUser.OrganizationId, now.Year, cancellationToken);
 
         var action = new CorrectiveAction
         {
             OrganizationId = _currentUser.OrganizationId,
-            ActionCode = code,
+            ActionCode = string.Empty,
             FacilityId = finding.FacilityId,
             RiskFindingId = finding.Id,
             Title = request.Title.Trim(),
@@ -212,14 +221,23 @@ public sealed class ActionsController : ControllerBase
             finding.Status = RiskFindingStatus.InRemediation;
 
         _db.CorrectiveActions.Add(action);
-        await _db.SaveChangesAsync(cancellationToken);
+        await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+            _db,
+            ct => CodeAndConcurrencyHelper.NextActionCodeAsync(_db, _currentUser.OrganizationId, now.Year, ct),
+            nextCode => action.ActionCode = nextCode,
+            cancellationToken);
 
         await _audit.LogAsync("CorrectiveAction.Created", nameof(CorrectiveAction), action.Id.ToString(),
             facilityId: action.FacilityId,
             newValue: new { action.ActionCode, action.Title, action.Priority, action.Status, action.DueDate, action.AssignedToUserId },
             cancellationToken: cancellationToken);
 
-        return CreatedAtAction(nameof(GetAction), new { id = action.Id }, await LoadDetailAsync(action.Id, cancellationToken));
+        var dto = await LoadDetailAsync(action.Id, cancellationToken);
+        await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/actions", idempotencyKey,
+            StatusCodes.Status201Created, dto, cancellationToken);
+
+        return CreatedAtAction(nameof(GetAction), new { id = action.Id }, dto);
     }
 
     [HttpPost("{id:guid}/assign")]
@@ -398,6 +416,7 @@ public sealed class ActionsController : ControllerBase
     {
         var action = await _db.CorrectiveActions.FirstOrDefaultAsync(a => a.Id == id, cancellationToken)
             ?? throw new NotFoundException("CorrectiveAction", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(action.FacilityId, cancellationToken);
 
         var prev = action.Status;
         CorrectiveActionWorkflow.EnsureTransition(prev, CorrectiveActionStatus.Completed);
@@ -442,6 +461,7 @@ public sealed class ActionsController : ControllerBase
 
         var action = await _db.CorrectiveActions.FirstOrDefaultAsync(a => a.Id == id, cancellationToken)
             ?? throw new NotFoundException("CorrectiveAction", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(action.FacilityId, cancellationToken);
 
         var prev = action.Status;
         CorrectiveActionWorkflow.EnsureTransition(prev, CorrectiveActionStatus.Reopened);

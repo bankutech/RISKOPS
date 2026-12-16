@@ -611,7 +611,13 @@ public sealed class QuestPdfReportService : IReportService
         Action<ColumnDescriptor> composeBody,
         CancellationToken cancellationToken)
     {
-        await PdfRenderGate.WaitAsync(cancellationToken);
+        if (!await PdfRenderGate.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken))
+        {
+            throw new ServiceUnavailableException(
+                "PDF report generator is temporarily busy. Please retry in a few seconds.",
+                "pdf_renderer_busy",
+                retryAfterSeconds: 5);
+        }
         try
         {
             return BuildDocument(orgName, isDemoData, reportTitle, subtitle, dateRange, composeBody);

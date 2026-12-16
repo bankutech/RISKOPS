@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Azure.Identity;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.Extensions.Options;
@@ -81,12 +82,20 @@ public sealed class AzureBlobStorageService : IFileStorageService
     public AzureBlobStorageService(IOptions<StorageOptions> options)
     {
         var cfg = options.Value;
-        if (string.IsNullOrWhiteSpace(cfg.AzureBlobConnectionString))
+        if (!string.IsNullOrWhiteSpace(cfg.AzureBlobServiceUri))
+        {
+            var serviceClient = new BlobServiceClient(new Uri(cfg.AzureBlobServiceUri), new DefaultAzureCredential());
+            _container = serviceClient.GetBlobContainerClient(cfg.AzureBlobContainerName);
+        }
+        else if (!string.IsNullOrWhiteSpace(cfg.AzureBlobConnectionString))
+        {
+            _container = new BlobContainerClient(cfg.AzureBlobConnectionString, cfg.AzureBlobContainerName);
+        }
+        else
         {
             throw new InvalidOperationException(
-                "Storage:AzureBlobConnectionString is required when Storage:Provider is 'AzureBlob'.");
+                "Either Storage:AzureBlobServiceUri (Managed Identity) or Storage:AzureBlobConnectionString is required when Storage:Provider is 'AzureBlob'.");
         }
-        _container = new BlobContainerClient(cfg.AzureBlobConnectionString, cfg.AzureBlobContainerName);
     }
 
     public async Task<StoredFileResult> SaveAsync(

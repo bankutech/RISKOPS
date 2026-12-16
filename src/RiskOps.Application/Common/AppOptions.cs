@@ -16,6 +16,9 @@ public sealed class StorageOptions
     public string Provider { get; set; } = "Local"; // Local | AzureBlob
     public string LocalBasePath { get; set; } = "uploads";
     public long MaxFileSizeBytes { get; set; } = 10 * 1024 * 1024; // 10 MB
+    /// <summary>Preferred passwordless endpoint (e.g. https://acct.blob.core.windows.net) using Managed Identity / DefaultAzureCredential.</summary>
+    public string? AzureBlobServiceUri { get; set; }
+    /// <summary>Optional connection-string fallback (e.g. local Azurite emulator or non-MI hosting).</summary>
     public string? AzureBlobConnectionString { get; set; }
     public string AzureBlobContainerName { get; set; } = "riskops-attachments";
 }

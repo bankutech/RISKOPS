@@ -167,11 +167,10 @@ public sealed class FacilitiesController : ControllerBase
     {
         await validator.ValidateAndThrowAsync(request, cancellationToken);
 
-        var code = await CodeAndConcurrencyHelper.NextFacilityCodeAsync(_db, _currentUser.OrganizationId, cancellationToken);
         var facility = new Facility
         {
             OrganizationId = _currentUser.OrganizationId,
-            Code = code,
+            Code = string.Empty,
             Name = request.Name.Trim(),
             Type = request.Type,
             Status = request.Status,
@@ -207,7 +206,11 @@ public sealed class FacilitiesController : ControllerBase
         }
 
         _db.Facilities.Add(facility);
-        await _db.SaveChangesAsync(cancellationToken);
+        await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+            _db,
+            ct => CodeAndConcurrencyHelper.NextFacilityCodeAsync(_db, _currentUser.OrganizationId, ct),
+            nextCode => facility.Code = nextCode,
+            cancellationToken);
 
         await _audit.LogAsync("Facility.Created", nameof(Facility), facility.Id.ToString(),
             facilityId: facility.Id,

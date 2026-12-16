@@ -156,6 +156,16 @@ public sealed class RisksController : ControllerBase
         await validator.ValidateAndThrowAsync(request, cancellationToken);
         await _facilityAccess.EnsureFacilityAccessAsync(request.FacilityId, cancellationToken);
 
+        var idempotencyKey = CodeAndConcurrencyHelper.ValidateIdempotencyKey(
+            Request.Headers[CodeAndConcurrencyHelper.IdempotencyHeaderName].FirstOrDefault());
+        var cached = await CodeAndConcurrencyHelper.FindIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/risks", idempotencyKey, cancellationToken);
+        if (cached is not null)
+        {
+            Response.Headers["X-Idempotent-Replay"] = "true";
+            return new ContentResult { StatusCode = StatusCodes.Status201Created, Content = cached, ContentType = "application/json" };
+        }
+
         if (!await _db.Facilities.AnyAsync(f => f.Id == request.FacilityId, cancellationToken))
             throw new NotFoundException("Facility", request.FacilityId);
 
@@ -182,12 +192,11 @@ public sealed class RisksController : ControllerBase
         // Server-side calculation ONLY — clients cannot submit arbitrary risk scores or levels.
         var score = RiskScoringEngine.Calculate(request.Likelihood, request.Severity, config);
         var now = DateTime.UtcNow;
-        var code = await CodeAndConcurrencyHelper.NextFindingCodeAsync(_db, _currentUser.OrganizationId, now.Year, cancellationToken);
 
         var finding = new RiskFinding
         {
             OrganizationId = _currentUser.OrganizationId,
-            FindingCode = code,
+            FindingCode = string.Empty,
             FacilityId = request.FacilityId,
             AssetId = request.AssetId,
             InspectionId = request.InspectionId,
@@ -226,14 +235,23 @@ public sealed class RisksController : ControllerBase
         });
 
         _db.RiskFindings.Add(finding);
-        await _db.SaveChangesAsync(cancellationToken);
+        await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+            _db,
+            ct => CodeAndConcurrencyHelper.NextFindingCodeAsync(_db, _currentUser.OrganizationId, now.Year, ct),
+            nextCode => finding.FindingCode = nextCode,
+            cancellationToken);
 
         await _audit.LogAsync("RiskFinding.Created", nameof(RiskFinding), finding.Id.ToString(),
             facilityId: finding.FacilityId,
             newValue: new { finding.FindingCode, finding.Title, score = score.CalculatedScore, level = score.Level, configVersion = score.ScoringConfigVersion },
             cancellationToken: cancellationToken);
 
-        return CreatedAtAction(nameof(GetRisk), new { id = finding.Id }, await LoadDetailAsync(finding.Id, cancellationToken));
+        var dto = await LoadDetailAsync(finding.Id, cancellationToken);
+        await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/risks", idempotencyKey,
+            StatusCodes.Status201Created, dto, cancellationToken);
+
+        return CreatedAtAction(nameof(GetRisk), new { id = finding.Id }, dto);
     }
 
     [HttpPut("{id:guid}")]

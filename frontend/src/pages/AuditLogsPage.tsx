@@ -12,13 +12,25 @@ export function AuditLogsPage() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
   const [entityType, setEntityType] = useState('');
+  const [actionType, setActionType] = useState('');
+  const debouncedActionType = useDebouncedValue(actionType, 250);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [selected, setSelected] = useState<AuditLogDto | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['audit-logs', page, debouncedSearch, entityType],
+    queryKey: ['audit-logs', page, debouncedSearch, entityType, debouncedActionType, fromDate, toDate],
     queryFn: ({ signal }) =>
       apiRequest<PagedResult<AuditLogDto>>(
-        `/api/v1/audit-logs${buildQuery({ page, pageSize: 20, search: debouncedSearch, entityType })}`,
+        `/api/v1/audit-logs${buildQuery({
+          page,
+          pageSize: 20,
+          search: debouncedSearch,
+          entityType,
+          actionType: debouncedActionType,
+          fromUtc: fromDate ? new Date(fromDate).toISOString() : undefined,
+          toUtc: toDate ? new Date(`${toDate}T23:59:59Z`).toISOString() : undefined,
+        })}`,
         { signal },
       ),
   });
@@ -54,6 +66,25 @@ export function AuditLogsPage() {
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
+            <input
+              type="text"
+              className="filter-select"
+              aria-label="Filter by action type"
+              placeholder="Action filter (e.g. Login)"
+              value={actionType}
+              onChange={(e) => { setActionType(e.target.value); setPage(1); }}
+            />
+            <input type="date" className="filter-select" aria-label="Audit logs from date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setPage(1); }} />
+            <input type="date" className="filter-select" aria-label="Audit logs to date" value={toDate} onChange={(e) => { setToDate(e.target.value); setPage(1); }} />
+            {(entityType || actionType || fromDate || toDate || search) && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => { setSearch(''); setEntityType(''); setActionType(''); setFromDate(''); setToDate(''); setPage(1); }}
+              >
+                Reset
+              </button>
+            )}
           </div>
         </div>
 

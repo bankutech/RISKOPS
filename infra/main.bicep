@@ -1,6 +1,7 @@
 // -----------------------------------------------------------------------------
 // RiskOps Azure Infrastructure Template (Bicep)
-// Target architecture: App Service (.NET 10) + Azure SQL Database + Blob Storage
+// Target architecture: App Service (.NET 10, System-Assigned Managed Identity)
+// + Key Vault (RBAC) + Azure SQL Database + Blob Storage (RBAC, zero account keys)
 // + Application Insights + Log Analytics + Static Web App.
 // NOTE: Template only — NOT automatically deployed to avoid unauthorized charges.
 // -----------------------------------------------------------------------------
@@ -14,11 +15,11 @@ param location string = resourceGroup().location
 param namePrefix string
 
 @secure()
-@description('Azure SQL Server administrator password.')
+@description('Azure SQL Server administrator password (stored in Key Vault, never inline in App Service settings).')
 param sqlAdminPassword string
 
 @secure()
-@description('JWT signing key (min 32 random characters).')
+@description('JWT signing key (min 32 random characters; stored in Key Vault, never inline in App Service settings).')
 param jwtSigningKey string
 
 var appServicePlanName = '${namePrefix}-asp'
@@ -26,9 +27,14 @@ var apiAppName = '${namePrefix}-api'
 var sqlServerName = '${namePrefix}-sql'
 var sqlDbName = 'RiskOpsDb'
 var storageName = '${toLower(namePrefix)}stor'
+var keyVaultName = '${toLower(namePrefix)}-kv'
 var lawName = '${namePrefix}-law'
 var appInsightsName = '${namePrefix}-ai'
 var swaName = '${namePrefix}-web'
+
+// Built-in Azure RBAC role definition IDs
+var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
+var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: lawName
@@ -56,6 +62,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   kind: 'StorageV2'
   properties: {
     allowBlobPublicAccess: false
+    allowSharedKeyAccess: false
     minimumTlsVersion: 'TLS1_2'
     supportsHttpsTrafficOnly: true
   }
@@ -97,6 +104,37 @@ resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01-prev
   }
 }
 
+resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: keyVaultName
+  location: location
+  properties: {
+    tenantId: subscription().tenantId
+    enableRbacAuthorization: true
+    enableSoftDelete: true
+    softDeleteRetentionInDays: 90
+    sku: {
+      family: 'A'
+      name: 'standard'
+    }
+  }
+}
+
+resource sqlConnSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'sql-connection-string'
+  properties: {
+    value: 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Initial Catalog=${sqlDbName};Persist Security Info=False;User ID=riskopsadmin;Password=${sqlAdminPassword};MultipleActiveResultSets=False;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;'
+  }
+}
+
+resource jwtSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'jwt-signing-key'
+  properties: {
+    value: jwtSigningKey
+  }
+}
+
 resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: appServicePlanName
   location: location
@@ -110,9 +148,22 @@ resource appServicePlan 'Microsoft.Web/serverfarms@2023-12-01' = {
   }
 }
 
+resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
+  name: swaName
+  location: location
+  sku: {
+    name: 'Free'
+    tier: 'Free'
+  }
+  properties: {}
+}
+
 resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
   name: apiAppName
   location: location
+  identity: {
+    type: 'SystemAssigned'
+  }
   properties: {
     serverFarmId: appServicePlan.id
     httpsOnly: true
@@ -125,10 +176,11 @@ resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
       appSettings: [
         { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
         { name: 'ReverseProxy__Enabled', value: 'true' }
-        { name: 'ConnectionStrings__DefaultConnection', value: 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Initial Catalog=${sqlDbName};Persist Security Info=False;User ID=riskopsadmin;Password=${sqlAdminPassword};MultipleActiveResultSets=False;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;' }
-        { name: 'Jwt__SigningKey', value: jwtSigningKey }
+        { name: 'OpenApi__Enabled', value: 'false' }
+        { name: 'ConnectionStrings__DefaultConnection', value: '@Microsoft.KeyVault(SecretUri=${sqlConnSecret.properties.secretUri})' }
+        { name: 'Jwt__SigningKey', value: '@Microsoft.KeyVault(SecretUri=${jwtSecret.properties.secretUri})' }
         { name: 'Storage__Provider', value: 'AzureBlob' }
-        { name: 'Storage__AzureBlobConnectionString', value: 'DefaultEndpointsProtocol=https;AccountName=${storage.name};AccountKey=${storage.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}' }
+        { name: 'Storage__AzureBlobServiceUri', value: storage.properties.primaryEndpoints.blob }
         { name: 'Storage__AzureBlobContainerName', value: 'riskops-attachments' }
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
         { name: 'Cors__AllowedOrigins__0', value: 'https://${staticWebApp.properties.defaultHostname}' }
@@ -139,16 +191,28 @@ resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
   }
 }
 
-resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
-  name: swaName
-  location: location
-  sku: {
-    name: 'Free'
-    tier: 'Free'
+resource kvSecretsUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(keyVault.id, apiApp.id, keyVaultSecretsUserRoleId)
+  scope: keyVault
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
+    principalId: apiApp.identity.principalId
+    principalType: 'ServicePrincipal'
   }
-  properties: {}
+}
+
+resource blobContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(storage.id, apiApp.id, storageBlobDataContributorRoleId)
+  scope: storage
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
+    principalId: apiApp.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
 }
 
 output apiHostname string = apiApp.properties.defaultHostName
 output webHostname string = staticWebApp.properties.defaultHostname
 output sqlServerFqdn string = sqlServer.properties.fullyQualifiedDomainName
+output keyVaultName string = keyVault.name
+output storageBlobUri string = storage.properties.primaryEndpoints.blob

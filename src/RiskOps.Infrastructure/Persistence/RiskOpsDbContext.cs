@@ -38,6 +38,7 @@ public sealed class RiskOpsDbContext
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -379,6 +380,18 @@ public sealed class RiskOpsDbContext
             e.Property(at => at.Sha256Hash).HasMaxLength(64).IsRequired();
             e.HasIndex(at => new { at.OrganizationId, at.EntityType, at.EntityId });
             e.HasQueryFilter(at => at.OrganizationId == CurrentOrgId);
+        });
+
+        // IdempotencyRecord (short-lived duplicate-POST suppression for unreliable networks)
+        builder.Entity<IdempotencyRecord>(e =>
+        {
+            e.ToTable("IdempotencyRecords");
+            e.Property(i => i.RouteKey).HasMaxLength(100).IsRequired();
+            e.Property(i => i.IdempotencyKey).HasMaxLength(128).IsRequired();
+            e.Property(i => i.ResponseJson).IsRequired();
+            e.HasIndex(i => new { i.OrganizationId, i.UserId, i.RouteKey, i.IdempotencyKey }).IsUnique();
+            e.HasIndex(i => i.CreatedAt);
+            e.HasQueryFilter(i => i.OrganizationId == CurrentOrgId);
         });
 
         // AuditLog (append-only)

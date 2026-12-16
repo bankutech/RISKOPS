@@ -44,3 +44,14 @@ public class ValidationDomainException : DomainException
         Errors = errors ?? new Dictionary<string, string[]>();
     }
 }
+
+public class ServiceUnavailableException : DomainException
+{
+    public int RetryAfterSeconds { get; }
+
+    public ServiceUnavailableException(string message, string code = "service_unavailable", int retryAfterSeconds = 5)
+        : base(message, code)
+    {
+        RetryAfterSeconds = retryAfterSeconds;
+    }
+}

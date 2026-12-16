@@ -10,8 +10,9 @@
 |---|---|---|
 | Frontend SPA | **Azure Static Web Apps** (Free/Standard) | Serves built React/TypeScript assets (`frontend/dist`) over HTTPS |
 | Backend API | **Azure App Service** (Linux, `.NET 10`) | Runs `RiskOps.Api` with health probe at `/health/ready` |
-| Database | **Azure SQL Database** | Relational storage with EF Core migrations (`infra/sql/001_InitialCreate.sql`) |
-| Attachments | **Azure Blob Storage** | Private container (`publicAccess: None`), accessed solely via backend |
+| Database | **Azure SQL Database** | Relational storage with EF Core migrations (`infra/sql/full_idempotent.sql`) |
+| Attachments | **Azure Blob Storage** | Private container (`publicAccess: None`, `allowSharedKeyAccess: false`), RBAC via Managed Identity |
+| Secrets | **Azure Key Vault** | RBAC-enabled vault storing SQL connection string & JWT signing key (referenced via `@Microsoft.KeyVault(SecretUri=...)`) |
 | Observability | **Application Insights + Log Analytics** | Opt-in telemetry activated via `APPLICATIONINSIGHTS_CONNECTION_STRING` |
 
 ## 2. Deployment Steps (When Authorized)
@@ -28,12 +29,13 @@
      --template-file infra/main.bicep `
      --parameters namePrefix=riskopsprod123 sqlAdminPassword="<STRONG_SQL_PW>" jwtSigningKey="<48_CHAR_CSPRNG_KEY>"
    ```
-3. **Production Hardening Recommendation:**
-   The baseline `infra/main.bicep` places connection strings into App Service application settings for readability. For production enterprise workloads, migrate `ConnectionStrings__DefaultConnection`, `Jwt__SigningKey`, and Blob Storage access to **Azure Key Vault references** and **User-Assigned Managed Identity** (eliminating storage account keys).
+3. **Secret & Identity Hardening (Already in `infra/main.bicep`):**
+   `infra/main.bicep` provisions an **Azure Key Vault** (`enableRbacAuthorization: true`), enables a **System-Assigned Managed Identity** on App Service, grants **Key Vault Secrets User** and **Storage Blob Data Contributor** built-in RBAC roles, sets `allowSharedKeyAccess: false` on Storage, and references secrets via `@Microsoft.KeyVault(SecretUri=...)` + `Storage__AzureBlobServiceUri` (zero storage account keys or inline secrets in `appSettings`). On first deployment, restart App Service once RBAC propagation finishes (typically 1–5 minutes) if Key Vault references initially show unresolved.
+   > **Note:** Azure CLI / `bicep` CLI is not installed on this development host, so `infra/main.bicep` has been reviewed manually and **not** compiled via `az bicep build` or deployed.
 4. **Apply SQL Server Migrations:**
-   Keep `Database__AutoMigrateOnStartup=false` in production and apply `infra/sql/001_InitialCreate.sql` using `sqlcmd` or an EF Core migration bundle in your deployment pipeline:
+   Keep `Database__AutoMigrateOnStartup=false` in production and apply `infra/sql/full_idempotent.sql` using `sqlcmd` or an EF Core migration bundle in your deployment pipeline:
    ```powershell
-   sqlcmd -S <server>.database.windows.net -d RiskOpsDb -U riskopsadmin -P "<STRONG_SQL_PW>" -i infra/sql/001_InitialCreate.sql
+   sqlcmd -S <server>.database.windows.net -d RiskOpsDb -U riskopsadmin -P "<STRONG_SQL_PW>" -i infra/sql/full_idempotent.sql
    ```
 5. **Deploy Backend & Frontend:**
    - Backend: `dotnet publish src/RiskOps.Api -c Release -o ./publish` → deploy ZIP to App Service (or build/push `Dockerfile`).
@@ -45,7 +47,7 @@ See `.env.example` for the full list. Key production settings:
 - `ASPNETCORE_ENVIRONMENT=Production`
 - `ConnectionStrings__DefaultConnection` (Azure SQL connection string with `Encrypt=True;TrustServerCertificate=False`)
 - `Jwt__SigningKey` (minimum 32 random chars from CSPRNG)
-- `Storage__Provider=AzureBlob` + `Storage__AzureBlobConnectionString`
+- `Storage__Provider=AzureBlob` + `Storage__AzureBlobServiceUri=https://<account>.blob.core.windows.net` (preferred Managed Identity; `Storage__AzureBlobConnectionString` remains available as a local Azurite fallback)
 - `APPLICATIONINSIGHTS_CONNECTION_STRING` (optional)
 - `Seed__Enabled=false` (never seed demo accounts in production)
 - `Cors__AllowedOrigins__0=https://<your-swa>.azurestaticapps.net`

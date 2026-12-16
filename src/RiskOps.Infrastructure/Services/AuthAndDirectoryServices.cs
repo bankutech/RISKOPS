@@ -3,7 +3,6 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -87,12 +86,10 @@ public sealed class TokenService : ITokenService
 
 public sealed class UserDirectoryService : IUserDirectoryService
 {
-    private readonly UserManager<ApplicationUser> _userManager;
     private readonly RiskOpsDbContext _db;
 
-    public UserDirectoryService(UserManager<ApplicationUser> userManager, RiskOpsDbContext db)
+    public UserDirectoryService(RiskOpsDbContext db)
     {
-        _userManager = userManager;
         _db = db;
     }
 
@@ -238,14 +235,23 @@ public sealed class AuditService : IAuditService
         if (value is null) return null;
         var json = JsonSerializer.Serialize(value, JsonOptions);
         using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Object) return json;
+        return JsonSerializer.Serialize(RedactElement(doc.RootElement), JsonOptions);
+    }
 
-        var redacted = new Dictionary<string, object?>();
-        foreach (var prop in doc.RootElement.EnumerateObject())
+    private static object? RedactElement(JsonElement element)
+    {
+        return element.ValueKind switch
         {
-            redacted[prop.Name] = RedactedFields.Contains(prop.Name) ? "[REDACTED]" : prop.Value;
-        }
-        return JsonSerializer.Serialize(redacted, JsonOptions);
+            JsonValueKind.Object => element.EnumerateObject().ToDictionary(
+                p => p.Name,
+                p => RedactedFields.Contains(p.Name) ? "[REDACTED]" : RedactElement(p.Value)),
+            JsonValueKind.Array => element.EnumerateArray().Select(RedactElement).ToList(),
+            JsonValueKind.String => element.GetString(),
+            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null
+        };
     }
 }
 
@@ -357,6 +363,17 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         if (pruned > 0)
         {
             _logger.LogInformation("Pruned {Count} expired/revoked refresh tokens.", pruned);
+        }
+
+        // Bound IdempotencyRecords table growth (24-hour retention window).
+        var idempotencyCutoff = now.AddHours(-24);
+        var prunedIdempotency = await db.IdempotencyRecords
+            .IgnoreQueryFilters()
+            .Where(r => r.CreatedAt < idempotencyCutoff)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (prunedIdempotency > 0)
+        {
+            _logger.LogInformation("Pruned {Count} expired idempotency records.", prunedIdempotency);
         }
 
         return updated;

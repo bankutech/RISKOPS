@@ -1,16 +1,34 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { apiRequest } from '../api/client';
+import { apiRequest, buildQuery } from '../api/client';
 import { ErrorBanner, LoadingState, RiskMatrix } from '../components/UiPrimitives';
-import type { DashboardDto } from '../types/api';
+import type { DashboardDto, FacilityOptionDto } from '../types/api';
 import { formatEnum } from '../utils/format';
 import { Link, useNavigate } from 'react-router-dom';
 
 export function AnalyticsPage() {
   const navigate = useNavigate();
+  const [facilityId, setFacilityId] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+
+  const { data: facilities } = useQuery({
+    queryKey: ['facility-options'],
+    queryFn: () => apiRequest<FacilityOptionDto[]>('/api/v1/facilities/options'),
+  });
+
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['analytics-dashboard'],
-    queryFn: () => apiRequest<DashboardDto>('/api/v1/analytics/dashboard'),
+    queryKey: ['analytics-dashboard', facilityId, fromDate, toDate],
+    queryFn: ({ signal }) =>
+      apiRequest<DashboardDto>(
+        `/api/v1/analytics/dashboard${buildQuery({
+          facilityId,
+          fromUtc: fromDate ? new Date(fromDate).toISOString() : undefined,
+          toUtc: toDate ? new Date(`${toDate}T23:59:59Z`).toISOString() : undefined,
+        })}`,
+        { signal },
+      ),
   });
 
   if (isLoading) return <LoadingState message="Running analytics aggregations..." />;
@@ -18,6 +36,7 @@ export function AnalyticsPage() {
   if (!data) return null;
 
   const categoryData = data.categoryBreakdown.map((c) => ({ ...c, label: formatEnum(c.category) }));
+  const hasFilters = Boolean(facilityId || fromDate || toDate);
 
   return (
     <div>
@@ -25,6 +44,19 @@ export function AnalyticsPage() {
         <div>
           <h1 className="page-title">Analytics & Exposure Trends</h1>
           <p className="page-subtitle">Cross-facility comparisons, category concentration, and monthly remediation velocity.</p>
+        </div>
+        <div className="page-actions" style={{ flexWrap: 'wrap' }}>
+          <select className="filter-select" aria-label="Filter analytics by facility" value={facilityId} onChange={(e) => setFacilityId(e.target.value)}>
+            <option value="">All Authorized Facilities</option>
+            {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
+          </select>
+          <input type="date" className="filter-select" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          <input type="date" className="filter-select" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          {hasFilters && (
+            <button type="button" className="btn btn-sm" onClick={() => { setFacilityId(''); setFromDate(''); setToDate(''); }}>
+              Reset
+            </button>
+          )}
         </div>
       </div>
 

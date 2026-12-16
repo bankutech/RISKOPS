@@ -125,6 +125,13 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 "concurrency_conflict",
                 null),
 
+            ServiceUnavailableException su => (
+                StatusCodes.Status503ServiceUnavailable,
+                "Service Temporarily Unavailable",
+                su.Message,
+                su.Code,
+                null),
+
             DomainException de => (
                 StatusCodes.Status400BadRequest,
                 "Business Rule Violation",
@@ -166,6 +173,11 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         if (errors is not null && errors.Count > 0)
         {
             problem.Extensions["errors"] = errors;
+        }
+
+        if (exception is ServiceUnavailableException unavailable)
+        {
+            httpContext.Response.Headers.RetryAfter = unavailable.RetryAfterSeconds.ToString();
         }
 
         httpContext.Response.StatusCode = status;

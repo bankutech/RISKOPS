@@ -3,7 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
-import { RiskMatrix, SortableTh } from '../components/UiPrimitives';
+import { ErrorBanner, RiskMatrix, SortableTh } from '../components/UiPrimitives';
+import { ApiError } from '../api/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Route, Routes } from 'react-router-dom';
+import { RiskDetailPage } from '../pages/RiskDetailPage';
 import { AuthProvider } from '../auth/AuthContext';
 import { ToastProvider } from '../components/ToastContext';
 import { LoginPage } from '../pages/LoginPage';
@@ -182,5 +186,140 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     });
     expect(result.current).toBe('pune');
     vi.useRealTimers();
+  });
+
+  it('displays correlation reference ID inside ErrorBanner when ApiError includes it', () => {
+    const err = new ApiError('Record conflict occurred.', 409, 'concurrency_conflict', undefined, 'corr-abc-123');
+    render(<ErrorBanner error={err} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Record conflict occurred.');
+    expect(screen.getByText(/Reference ID: corr-abc-123/)).toBeInTheDocument();
+  });
+
+  it('validates Change Password modal fields inside AppShell', async () => {
+    mockFetchOnce(200, {
+      accessToken: 'test-jwt-pw',
+      expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+      user: {
+        id: 'u-pw',
+        organizationId: 'o-1',
+        organizationName: 'Apex Industrial (Demo)',
+        isDemoOrganization: true,
+        email: 'engineer@apexindustrial.demo',
+        fullName: 'Rohan Kulkarni',
+        roles: ['RiskEngineer'],
+        assignedFacilityIds: [],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <AuthProvider>
+            <AppShell>
+              <div>content</div>
+            </AppShell>
+          </AuthProvider>
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Change password' }));
+
+    await user.type(screen.getByLabelText('Current Password *'), 'OldPass#1234');
+    await user.type(screen.getByLabelText(/^New Password \*/), 'Short#1');
+    await user.type(screen.getByLabelText('Confirm New Password *'), 'Short#1');
+    await user.click(screen.getByRole('button', { name: 'Update Password' }));
+    expect(await screen.findByText('New password must be at least 10 characters.')).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/^New Password \*/));
+    await user.clear(screen.getByLabelText('Confirm New Password *'));
+    await user.type(screen.getByLabelText(/^New Password \*/), 'NewStrong#Pass99!');
+    await user.type(screen.getByLabelText('Confirm New Password *'), 'Mismatch#Pass99!');
+    await user.click(screen.getByRole('button', { name: 'Update Password' }));
+    expect(await screen.findByText('New password and confirmation do not match.')).toBeInTheDocument();
+  });
+
+  it('renders residual risk reduction delta badge on RiskDetailPage', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-risk',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-eng',
+            organizationId: 'o-1',
+            organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true,
+            email: 'engineer@apexindustrial.demo',
+            fullName: 'Rohan Kulkarni',
+            roles: ['RiskEngineer'],
+            assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/risks/r-1')) {
+        return new Response(JSON.stringify({
+          id: 'r-1',
+          findingCode: 'RSK-2026-0001',
+          facilityId: 'f-1',
+          facilityCode: 'FAC-0001',
+          facilityName: 'Pune Plant',
+          title: 'Cooling Gauge Failure',
+          description: 'Pressure gauge unreadable.',
+          category: 'EquipmentBreakdown',
+          status: 'Mitigated',
+          currentLikelihood: 1,
+          currentSeverity: 3,
+          currentScore: 3,
+          currentLevel: 'Low',
+          currentExplanation: 'Score reduced post mitigation.',
+          scoringConfigVersion: 1,
+          recommendedAction: 'Replace gauge.',
+          identifiedAt: '2026-01-01T00:00:00Z',
+          identifiedById: 'u-eng',
+          identifiedByName: 'Rohan Kulkarni',
+          lastAssessedAt: '2026-02-01T00:00:00Z',
+          assessmentHistory: [
+            {
+              id: 'a-2', riskFindingId: 'r-1', scoringConfigVersion: 1, type: 'PostMitigation',
+              likelihood: 1, severity: 3, calculatedScore: 3, riskLevel: 'Low',
+              explanation: 'Post mitigation', rationale: 'Replaced.', assessedById: 'u-eng',
+              assessedByName: 'Rohan Kulkarni', assessedAt: '2026-02-01T00:00:00Z',
+            },
+            {
+              id: 'a-1', riskFindingId: 'r-1', scoringConfigVersion: 1, type: 'Initial',
+              likelihood: 4, severity: 5, calculatedScore: 20, riskLevel: 'Critical',
+              explanation: 'Initial', rationale: 'Unreadable.', assessedById: 'u-eng',
+              assessedByName: 'Rohan Kulkarni', assessedAt: '2026-01-01T00:00:00Z',
+            },
+          ],
+          correctiveActions: [],
+          scoreDisclaimer: 'Non-actuarial.',
+          rowVersion: 'AAAA',
+          createdAt: '2026-01-01T00:00:00Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/risks/r-1']}>
+          <ToastProvider>
+            <AuthProvider>
+              <Routes>
+                <Route path="/risks/:id" element={<RiskDetailPage />} />
+              </Routes>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('20 → 3 (-85%)')).toBeInTheDocument();
   });
 });
