@@ -1,8 +1,8 @@
 # RiskOps Database Schema (Microsoft SQL Server)
 
 The relational schema is defined via EF Core 10 Code-First in `RiskOpsDbContext` and emitted as:
-- Migration: `src/RiskOps.Infrastructure/Persistence/Migrations/*_InitialCreate.cs`
-- Idempotent T-SQL script: `infra/sql/001_InitialCreate.sql`
+- Migrations: `*_InitialCreate.cs`, `*_AddPerformanceIndexes.cs`, and `*_AddIdempotencyRecords.cs` under `src/RiskOps.Infrastructure/Persistence/Migrations/`
+- Idempotent T-SQL scripts: `infra/sql/001_InitialCreate.sql`, `infra/sql/002_AddPerformanceIndexes.sql`, `infra/sql/003_AddIdempotencyRecords.sql`, and combined `infra/sql/full_idempotent.sql`
 
 ## Entity-Relationship Diagram
 
@@ -29,6 +29,7 @@ erDiagram
     CorrectiveActions ||--o{ ActionComments : discusses
     CorrectiveActions ||--o{ ActionHistory : logs_transitions
     AspNetUsers ||--o{ RefreshTokens : holds
+    Organizations ||--o{ IdempotencyRecords : deduplicates
 ```
 
 ## Key Relational Integrity Rules
@@ -43,12 +44,13 @@ erDiagram
    - `CK_CorrectiveActions_Progress`: `BETWEEN 0 AND 100`
    - `CK_CorrectiveActions_Escalation`: `BETWEEN 0 AND 3`
 4. **Unique Constraints & Indexes:**
-   - Unique `Organizations(Code)` and `RefreshTokens(TokenHash)`
+   - Unique `Organizations(Code)`, `RefreshTokens(TokenHash)`, and `IdempotencyRecords(OrganizationId, UserId, RouteKey, IdempotencyKey)`
    - Tenant-scoped unique codes: `(OrganizationId, Code)`, `(OrganizationId, AssetTag)`, `(OrganizationId, InspectionNumber)`, `(OrganizationId, FindingCode)`, `(OrganizationId, ActionCode)`, `(OrganizationId, Version)`
-   - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, and `(OrganizationId, OccurredAt)`.
+   - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, `(Status, DueDate, IsOverdue)`, `(ExpiresAt, RevokedAt)`, `IdempotencyRecords(CreatedAt)`, and `(OrganizationId, OccurredAt)`.
 5. **UTC Timestamps:** Every `datetime2` timestamp is normalized and stored in UTC.
 6. **Multi-Tenant Query Filters:** Every tenant entity defines an EF Core global query filter on `OrganizationId == CurrentOrgId` (fails closed to empty GUID when unauthenticated).
 7. **Data Retention & Privacy Governance:**
    - `RefreshTokens`: automatically pruned by `OverdueEscalationBackgroundService` once expired or revoked for >30 days (stores SHA-256 hashes only, never raw tokens).
-   - `AuditLogs`: immutable by design; captures `UserEmail`, `IpAddress`, and sanitized before/after JSON (passwords/tokens redacted by `AuditService`). Before regulated GDPR/DPDP production deployment, configure an organization-specific retention/archival and IP-anonymization policy (and user de-identification rather than hard delete to preserve audit integrity).
-   - User offboarding: accounts are soft-deactivated (`IsActive = false`) and all active refresh tokens are revoked immediately rather than hard-deleting historical inspectors/actors.
+   - `IdempotencyRecords`: stores optional `Idempotency-Key` response payloads for duplicate-POST suppression on field creation routes; automatically pruned by `OverdueEscalationBackgroundService` after 24 hours.
+   - `AuditLogs`: immutable by design; captures `UserEmail`, `IpAddress`, and recursively redacted before/after JSON (passwords/tokens/secrets redacted by `AuditService`). Before regulated GDPR/DPDP production deployment, configure an organization-specific retention/archival and IP-anonymization policy (and user de-identification rather than hard delete to preserve audit integrity).
+   - User offboarding: accounts are soft-deactivated (`IsActive = false`), Identity `SecurityStamp` is rotated, and all active refresh tokens are revoked immediately rather than hard-deleting historical inspectors/actors.

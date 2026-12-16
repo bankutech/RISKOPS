@@ -14,8 +14,9 @@ const FAC_STATUSES: FacilityStatus[] = ['Active', 'Commissioning', 'UnderMainten
 
 export function FacilityDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { isReadOnlyManagement, hasRole } = useAuth();
+  const { hasRole } = useAuth();
   const isAdmin = hasRole('Administrator');
+  const canUploadFacilityFiles = hasRole('Administrator', 'RiskEngineer', 'FacilityManager');
   const { notify } = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -220,7 +221,7 @@ export function FacilityDetailPage() {
       </div>
 
       <div className="grid-2">
-        <AttachmentPanel entityType="Facility" entityId={facility.id} canUpload={!isReadOnlyManagement} />
+        <AttachmentPanel entityType="Facility" entityId={facility.id} canUpload={canUploadFacilityFiles} />
         <div className="panel">
           <div className="panel-header"><h2 className="panel-title">Recent Facility Activity</h2></div>
           <div className="panel-body">

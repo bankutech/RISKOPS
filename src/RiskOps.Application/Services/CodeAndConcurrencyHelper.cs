@@ -63,6 +63,12 @@ public static class CodeAndConcurrencyHelper
         return trimmed;
     }
 
+    public static void ValidateDateRange(DateTime? fromUtc, DateTime? toUtc)
+    {
+        if (fromUtc.HasValue && toUtc.HasValue && fromUtc.Value > toUtc.Value)
+            throw new ValidationDomainException("Start date (fromUtc) must be earlier than or equal to end date (toUtc).");
+    }
+
     public static async Task<string?> FindIdempotentResponseAsync(
         IRiskOpsDbContext db,
         Guid orgId,

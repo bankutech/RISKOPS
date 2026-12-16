@@ -600,4 +600,126 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.Contains("\"name\":\"database\"", readyBody);
         Assert.DoesNotContain("Password", readyBody);
     }
+
+    [Fact]
+    public async Task MaintenanceEngineer_CannotUploadAttachmentToFacilityOrRiskFinding()
+    {
+        var (maintClient, _) = await LoginAsync("maintenance@apexindustrial.demo");
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _1 = maintClient;
+        using var _2 = adminClient;
+
+        var actions = await maintClient.GetFromJsonAsync<PagedResult<CorrectiveActionSummaryDto>>("/api/v1/actions?pageSize=1", JsonOpts);
+        Assert.NotNull(actions);
+        Assert.NotEmpty(actions.Items);
+        var facId = actions.Items[0].FacilityId;
+        var riskId = actions.Items[0].RiskFindingId;
+
+        using var facForm = new MultipartFormDataContent();
+        facForm.Add(new StringContent("Facility"), "entityType");
+        facForm.Add(new StringContent(facId.ToString()), "entityId");
+        var pdfBytes = Encoding.ASCII.GetBytes("%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF");
+        var part1 = new ByteArrayContent(pdfBytes);
+        part1.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        facForm.Add(part1, "file", "unauthorized.pdf");
+        Assert.Equal(HttpStatusCode.Forbidden, (await maintClient.PostAsync("/api/v1/attachments", facForm)).StatusCode);
+
+        using var riskForm = new MultipartFormDataContent();
+        riskForm.Add(new StringContent("RiskFinding"), "entityType");
+        riskForm.Add(new StringContent(riskId.ToString()), "entityId");
+        var part2 = new ByteArrayContent(pdfBytes);
+        part2.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        riskForm.Add(part2, "file", "unauthorized-risk.pdf");
+        Assert.Equal(HttpStatusCode.Forbidden, (await maintClient.PostAsync("/api/v1/attachments", riskForm)).StatusCode);
+    }
+
+    [Fact]
+    public async Task RefreshTokenReuse_RevokesAllSessionsAndLogsSecurityAuditEvent()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _1 = adminClient;
+
+        var email = $"reuse-{Guid.NewGuid():N}@apexindustrial.demo";
+        var pw = RiskOpsWebAppFactory.TestDemoPassword;
+        var createResp = await adminClient.PostAsJsonAsync("/api/v1/admin/users",
+            new CreateUserRequest(email, "Reuse Test User", "Engineer", pw, [RoleNames.RiskEngineer], []));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+
+        using var loginClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var loginResp = await loginClient.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, pw));
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+        var originalCookie = loginResp.Headers.GetValues("Set-Cookie").First(c => c.StartsWith("riskops_refresh=")).Split(';', 2)[0];
+
+        // First rotation succeeds and yields a new cookie
+        using var rot1 = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        rot1.Headers.Add("Cookie", originalCookie);
+        var rot1Resp = await loginClient.SendAsync(rot1);
+        Assert.Equal(HttpStatusCode.OK, rot1Resp.StatusCode);
+        var rotatedCookie = rot1Resp.Headers.GetValues("Set-Cookie").First(c => c.StartsWith("riskops_refresh=")).Split(';', 2)[0];
+
+        // Replaying the revoked original cookie triggers reuse detection and revokes the new token too
+        using var replay = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        replay.Headers.Add("Cookie", originalCookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await loginClient.SendAsync(replay)).StatusCode);
+
+        using var checkNew = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        checkNew.Headers.Add("Cookie", rotatedCookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await loginClient.SendAsync(checkNew)).StatusCode);
+
+        var logs = await adminClient.GetFromJsonAsync<PagedResult<AuditLogDto>>("/api/v1/audit-logs?actionType=RefreshTokenReuseDetected", JsonOpts);
+        Assert.NotNull(logs);
+        Assert.Contains(logs.Items, l => l.UserEmail == email);
+    }
+
+    [Fact]
+    public async Task CrossOriginRefreshAndLogout_AreRejectedWith403()
+    {
+        using var client = _factory.CreateClient();
+        using var refreshReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh");
+        refreshReq.Headers.Add("Origin", "https://attacker.example");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(refreshReq)).StatusCode);
+
+        using var logoutReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/logout");
+        logoutReq.Headers.Add("Origin", "https://attacker.example");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(logoutReq)).StatusCode);
+    }
+
+    [Fact]
+    public async Task InvertedDateRangeAndOversizedAssetList_Return400()
+    {
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _ = engClient;
+
+        var from = "2026-12-01T00:00:00Z";
+        var to = "2026-01-01T00:00:00Z";
+        Assert.Equal(HttpStatusCode.BadRequest, (await engClient.GetAsync($"/api/v1/analytics/dashboard?fromUtc={from}&toUtc={to}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await engClient.GetAsync($"/api/v1/reports/facility-risk?fromUtc={from}&toUtc={to}")).StatusCode);
+
+        var facs = await engClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+        var tooManyAssets = Enumerable.Range(0, 201).Select(_ => Guid.NewGuid()).ToList();
+        var badInsp = await engClient.PostAsJsonAsync("/api/v1/inspections", new CreateInspectionRequest(
+            facs.Items[0].Id, "Oversized Asset List", InspectionType.Scheduled,
+            DateTime.UtcNow, null, null, tooManyAssets, false));
+        Assert.Equal(HttpStatusCode.BadRequest, badInsp.StatusCode);
+    }
+
+    [Fact]
+    public async Task LocalFileStorageService_BlocksSiblingPrefixAndTraversalKeys()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"riskops-stor-{Guid.NewGuid():N}");
+        try
+        {
+            var svc = new RiskOps.Infrastructure.Services.LocalFileStorageService(
+                Microsoft.Extensions.Options.Options.Create(new StorageOptions { LocalBasePath = tempDir }));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.OpenReadAsync("../uploads_evil/secret.pdf"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.OpenReadAsync($"..{Path.DirectorySeparatorChar}{Path.GetFileName(tempDir)}_evil{Path.DirectorySeparatorChar}x.pdf"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.DeleteAsync(Path.Combine(Path.GetTempPath(), "outside.pdf")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

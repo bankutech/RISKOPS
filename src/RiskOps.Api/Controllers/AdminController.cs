@@ -223,6 +223,7 @@ public sealed class AdminController : ControllerBase
 
         if (!user.IsActive)
         {
+            await _userManager.UpdateSecurityStampAsync(user);
             var tokens = await _db.RefreshTokens.Where(t => t.UserId == user.Id && t.RevokedAt == null).ToListAsync(cancellationToken);
             foreach (var t in tokens)
             {

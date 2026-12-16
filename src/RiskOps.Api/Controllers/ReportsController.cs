@@ -37,6 +37,7 @@ public sealed class ReportsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
+        RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
         var pdf = await _reports.GenerateFacilityRiskReportPdfAsync(facilityId, fromUtc, toUtc, cancellationToken);
         await _audit.LogAsync("Report.Generated", "Report", "facility-risk", facilityId: facilityId,
             metadata: new { fromUtc, toUtc, bytes = pdf.Length }, cancellationToken: cancellationToken);
@@ -60,6 +61,7 @@ public sealed class ReportsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
+        RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
         var pdf = await _reports.GenerateCorrectiveActionsReportPdfAsync(facilityId, overdueOnly, fromUtc, toUtc, cancellationToken);
         await _audit.LogAsync("Report.Generated", "Report", overdueOnly ? "overdue-actions" : "corrective-actions",
             facilityId: facilityId, metadata: new { overdueOnly, fromUtc, toUtc, bytes = pdf.Length }, cancellationToken: cancellationToken);
@@ -73,6 +75,7 @@ public sealed class ReportsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
+        RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
         var pdf = await _reports.GenerateExecutiveSummaryPdfAsync(fromUtc, toUtc, cancellationToken);
         await _audit.LogAsync("Report.Generated", "Report", "executive-summary",
             metadata: new { fromUtc, toUtc, bytes = pdf.Length }, cancellationToken: cancellationToken);

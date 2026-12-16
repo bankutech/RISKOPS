@@ -56,8 +56,10 @@ public sealed class CreateUserRequestValidator : AbstractValidator<CreateUserReq
             .Matches("[a-z]").WithMessage("Password must contain at least one lowercase letter.")
             .Matches("[0-9]").WithMessage("Password must contain at least one digit.")
             .Matches("[^a-zA-Z0-9]").WithMessage("Password must contain at least one symbol.");
-        RuleFor(x => x.Roles).NotEmpty().Must(roles => roles.All(r => RoleNames.All.Contains(r)))
-            .WithMessage("One or more specified roles are invalid.");
+        RuleFor(x => x.Roles).NotEmpty().Must(roles => roles.Count <= 10 && roles.All(r => RoleNames.All.Contains(r)))
+            .WithMessage("Specify between 1 and 10 valid roles.");
+        RuleFor(x => x.AssignedFacilityIds).Must(ids => ids == null || ids.Count <= 200)
+            .WithMessage("Cannot assign more than 200 facilities in a single request.");
     }
 }
 
@@ -67,8 +69,10 @@ public sealed class UpdateUserRequestValidator : AbstractValidator<UpdateUserReq
     {
         RuleFor(x => x.FullName).NotEmpty().MaximumLength(150);
         RuleFor(x => x.JobTitle).MaximumLength(120);
-        RuleFor(x => x.Roles).NotEmpty().Must(roles => roles.All(r => RoleNames.All.Contains(r)))
-            .WithMessage("One or more specified roles are invalid.");
+        RuleFor(x => x.Roles).NotEmpty().Must(roles => roles.Count <= 10 && roles.All(r => RoleNames.All.Contains(r)))
+            .WithMessage("Specify between 1 and 10 valid roles.");
+        RuleFor(x => x.AssignedFacilityIds).Must(ids => ids == null || ids.Count <= 200)
+            .WithMessage("Cannot assign more than 200 facilities in a single request.");
     }
 }
 
@@ -105,6 +109,8 @@ public sealed class CreateFacilityRequestValidator : AbstractValidator<CreateFac
         RuleFor(x => x.OccupantCount).InclusiveBetween(0, 500_000).When(x => x.OccupantCount.HasValue);
         RuleFor(x => x.PrimaryOperations).MaximumLength(500);
         RuleFor(x => x.Notes).MaximumLength(2000);
+        RuleFor(x => x.ManagerUserIds).Must(ids => ids == null || ids.Count <= 200)
+            .WithMessage("Cannot assign more than 200 managers in a single request.");
     }
 }
 
@@ -125,6 +131,8 @@ public sealed class UpdateFacilityRequestValidator : AbstractValidator<UpdateFac
         RuleFor(x => x.OccupantCount).InclusiveBetween(0, 500_000).When(x => x.OccupantCount.HasValue);
         RuleFor(x => x.PrimaryOperations).MaximumLength(500);
         RuleFor(x => x.Notes).MaximumLength(2000);
+        RuleFor(x => x.ManagerUserIds).Must(ids => ids == null || ids.Count <= 200)
+            .WithMessage("Cannot assign more than 200 managers in a single request.");
     }
 }
 
@@ -182,6 +190,8 @@ public sealed class CreateInspectionRequestValidator : AbstractValidator<CreateI
         RuleFor(x => x.Type).IsInEnum();
         RuleFor(x => x.ScheduledDate).NotEmpty();
         RuleFor(x => x.ScopeSummary).MaximumLength(1500);
+        RuleFor(x => x.AssetIds).Must(ids => ids == null || ids.Count <= 200)
+            .WithMessage("Cannot link more than 200 assets in a single inspection request.");
     }
 }
 
@@ -195,6 +205,8 @@ public sealed class UpdateInspectionRequestValidator : AbstractValidator<UpdateI
         RuleFor(x => x.LeadInspectorId).NotEmpty();
         RuleFor(x => x.ScopeSummary).MaximumLength(1500);
         RuleFor(x => x.SummaryNotes).MaximumLength(4000);
+        RuleFor(x => x.AssetIds).Must(ids => ids == null || ids.Count <= 200)
+            .WithMessage("Cannot link more than 200 assets in a single inspection request.");
     }
 }
 

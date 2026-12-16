@@ -33,6 +33,7 @@ public sealed class AuditLogsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
+        RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
         var query = _db.AuditLogs.AsNoTracking()
             .Where(al => al.OrganizationId == _currentUser.OrganizationId);
 

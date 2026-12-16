@@ -27,6 +27,7 @@ public sealed class AuthController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly IAuditService _audit;
     private readonly JwtOptions _jwtOptions;
+    private readonly CorsOptions _corsOptions;
     private readonly IWebHostEnvironment _env;
 
     public AuthController(
@@ -36,6 +37,7 @@ public sealed class AuthController : ControllerBase
         ICurrentUserService currentUser,
         IAuditService audit,
         IOptions<JwtOptions> jwtOptions,
+        IOptions<CorsOptions> corsOptions,
         IWebHostEnvironment env)
     {
         _userManager = userManager;
@@ -44,6 +46,7 @@ public sealed class AuthController : ControllerBase
         _currentUser = currentUser;
         _audit = audit;
         _jwtOptions = jwtOptions.Value;
+        _corsOptions = corsOptions.Value;
         _env = env;
     }
 
@@ -134,6 +137,8 @@ public sealed class AuthController : ControllerBase
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<AuthResponse>> Refresh(CancellationToken cancellationToken)
     {
+        EnsureAllowedOriginIfPresent();
+
         if (!Request.Cookies.TryGetValue(RefreshCookieName, out var rawToken) || string.IsNullOrWhiteSpace(rawToken))
         {
             return Unauthorized(new ProblemDetails { Status = 401, Title = "Session Expired", Detail = "Refresh token missing." });
@@ -161,6 +166,13 @@ public sealed class AuthController : ControllerBase
             }
             await _db.SaveChangesAsync(cancellationToken);
             ClearRefreshCookie();
+            var compromisedUser = await _userManager.FindByIdAsync(existing.UserId.ToString());
+            await _audit.LogAsync("Auth.RefreshTokenReuseDetected", "User", existing.UserId.ToString(),
+                organizationIdOverride: compromisedUser?.OrganizationId,
+                userIdOverride: existing.UserId,
+                userEmailOverride: compromisedUser?.Email,
+                metadata: new { revokedSessions = activeTokens.Count },
+                cancellationToken: cancellationToken);
             return Unauthorized(new ProblemDetails { Status = 401, Title = "Session Revoked", Detail = "Session invalidated for security reasons." });
         }
 
@@ -171,10 +183,10 @@ public sealed class AuthController : ControllerBase
         }
 
         var user = await _userManager.FindByIdAsync(existing.UserId.ToString());
-        if (user is null || !user.IsActive)
+        if (user is null || !user.IsActive || await _userManager.IsLockedOutAsync(user))
         {
             ClearRefreshCookie();
-            return Unauthorized(new ProblemDetails { Status = 401, Title = "Account Inactive", Detail = "Account is no longer active." });
+            return Unauthorized(new ProblemDetails { Status = 401, Title = "Account Inactive", Detail = "Account is inactive or temporarily locked." });
         }
 
         var (newRaw, newHash, newExpires) = _tokenService.GenerateRefreshToken();
@@ -206,6 +218,8 @@ public sealed class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Logout(CancellationToken cancellationToken)
     {
+        EnsureAllowedOriginIfPresent();
+
         if (Request.Cookies.TryGetValue(RefreshCookieName, out var rawToken) && !string.IsNullOrWhiteSpace(rawToken))
         {
             var tokenHash = _tokenService.HashRefreshToken(rawToken);
@@ -300,6 +314,23 @@ public sealed class AuthController : ControllerBase
             user.JobTitle,
             roles,
             assignedFacilities);
+    }
+
+    /// <summary>
+    /// CSRF defense-in-depth for cookie-authenticated endpoints alongside SameSite=Strict:
+    /// when a browser supplies an Origin header, require it to match the current host or CORS allowlist.
+    /// </summary>
+    private void EnsureAllowedOriginIfPresent()
+    {
+        var origin = Request.Headers.Origin.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(origin)) return;
+
+        var requestOrigin = $"{Request.Scheme}://{Request.Host}";
+        var allowed = string.Equals(origin, requestOrigin, StringComparison.OrdinalIgnoreCase)
+                      || _corsOptions.AllowedOrigins.Any(o => string.Equals(o.TrimEnd('/'), origin.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+
+        if (!allowed)
+            throw new ForbiddenException("Cross-origin request rejected.");
     }
 
     private void SetRefreshCookie(string rawToken, DateTime expiresAtUtc)

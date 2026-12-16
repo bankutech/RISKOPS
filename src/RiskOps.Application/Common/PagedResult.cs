@@ -17,7 +17,12 @@ public class PageQuery
         set => _pageSize = value < 1 ? 20 : value > 100 ? 100 : value;
     }
 
-    public string? Search { get; set; }
+    private string? _search;
+    public string? Search
+    {
+        get => _search;
+        set => _search = value is { Length: > 200 } ? value[..200] : value;
+    }
     public string? SortBy { get; set; }
     public string? SortDir { get; set; } = "asc";
 

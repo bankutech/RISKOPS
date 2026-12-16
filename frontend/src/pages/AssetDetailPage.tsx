@@ -267,7 +267,7 @@ export function AssetDetailPage() {
           </div>
         </div>
 
-        <AttachmentPanel entityType="Asset" entityId={asset.id} canUpload={!isReadOnlyManagement} />
+        <AttachmentPanel entityType="Asset" entityId={asset.id} canUpload={canEdit} />
       </div>
 
       <ModalDialog

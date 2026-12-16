@@ -152,7 +152,7 @@ RISKOPS/
 │   └── RiskOps.Api/                # /api/v1 controllers, middleware, OpenAPI + Swagger UI, health checks
 ├── tests/
 │   ├── RiskOps.Tests.Unit/         # 52 xUnit tests (scoring, workflows, uploads, CSV, code helpers)
-│   └── RiskOps.Tests.Integration/  # 18 WebApplicationFactory tests (auth, pw-change, tenants, RBAC, vertical slice, idempotency, OpenAPI, health, PDF, audit, concurrency)
+│   └── RiskOps.Tests.Integration/  # 23 WebApplicationFactory tests (auth, reuse/CSRF, pw-change, tenants, RBAC, uploads, path traversal, idempotency, OpenAPI, health, PDF, audit, concurrency)
 ├── frontend/
 │   ├── src/api/                    # Typed fetch client (in-memory JWT + silent refresh)
 │   ├── src/auth/                   # AuthContext & role helpers
@@ -255,11 +255,11 @@ npm test
 
 | Suite / Check | Last Verified Result |
 |---|---|
-| `RiskOps.Tests.Unit` (xUnit, Release) | **52 / 52 passed** (`3 s`) |
-| `RiskOps.Tests.Integration` (xUnit, Release + `WebApplicationFactory`) | **18 / 18 passed** (`51 s`) |
-| `dotnet build -c Release` & `dotnet publish` | **0 warnings, 0 errors** (`10.59 s`) |
-| `frontend` Vitest `v5.1.2` + React Testing Library | **10 / 10 passed** (`4.97 s`) |
-| `frontend` `tsc -b && vite build` | **0 errors** (`5.38 s`, entry JS `253.27 kB` / `78.17 kB` gzip, demo hints excluded) |
+| `RiskOps.Tests.Unit` (xUnit, Release) | **52 / 52 passed** (`2 s`) |
+| `RiskOps.Tests.Integration` (xUnit, Release + `WebApplicationFactory`) | **23 / 23 passed** (`13 s`) |
+| `dotnet build -c Release` & `dotnet publish` | **0 warnings, 0 errors** (`9.55 s`) |
+| `frontend` Vitest `v5.1.2` + React Testing Library | **10 / 10 passed** (`3.66 s`) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`3.85 s`, entry JS `253.27 kB` / `78.17 kB` gzip, demo hints excluded) |
 | Dependency vulnerability audits (NuGet + `npm audit`) | **0 NuGet CVEs · 0 npm vulnerabilities** |
 | SQL Server EF Core migrations & idempotent scripts | `001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `003_AddIdempotencyRecords.sql`, `full_idempotent.sql` generated & inspected |
 
@@ -279,8 +279,10 @@ npm test
 ## Documentation
 
 - [System Architecture & Security Design](docs/architecture.md)
+- [Security Audit & OWASP Top 10 Matrix](docs/SECURITY.md)
 - [Database Schema & ER Diagram](docs/database.md)
 - [REST API Contracts](docs/api-contracts.md)
+- [Environment & Configuration Reference](docs/ENVIRONMENT.md)
 - [Azure Deployment & ARM64 Local SQL Guide](docs/deployment-azure.md)
 - [Testing & Verification Status](docs/testing.md)
 - [Design Specification](docs/superpowers/specs/2026-12-15-riskops-design.md)

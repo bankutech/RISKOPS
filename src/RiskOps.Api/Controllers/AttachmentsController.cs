@@ -180,31 +180,38 @@ public sealed class AttachmentsController : ControllerBase
                 var fac = await _db.Facilities.AsNoTracking().FirstOrDefaultAsync(f => f.Id == entityId, ct)
                     ?? throw new NotFoundException("Facility", entityId);
                 await _facilityAccess.EnsureFacilityAccessAsync(fac.Id, ct);
+                if (writeAccess && !_currentUser.HasAnyRole(RoleNames.Administrator, RoleNames.RiskEngineer, RoleNames.FacilityManager))
+                    throw new ForbiddenException("Only Administrators, Risk Engineers, or Facility Managers may modify facility attachments.");
                 return fac.Id;
 
             case AttachmentEntityType.Asset:
                 var asset = await _db.Assets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == entityId, ct)
                     ?? throw new NotFoundException("Asset", entityId);
                 await _facilityAccess.EnsureFacilityAccessAsync(asset.FacilityId, ct);
+                if (writeAccess && !_currentUser.HasAnyRole(RoleNames.Administrator, RoleNames.RiskEngineer, RoleNames.FacilityManager))
+                    throw new ForbiddenException("Only Administrators, Risk Engineers, or Facility Managers may modify asset attachments.");
                 return asset.FacilityId;
 
             case AttachmentEntityType.Inspection:
                 var insp = await _db.Inspections.AsNoTracking().FirstOrDefaultAsync(i => i.Id == entityId, ct)
                     ?? throw new NotFoundException("Inspection", entityId);
                 await _facilityAccess.EnsureFacilityAccessAsync(insp.FacilityId, ct);
+                if (writeAccess && !_currentUser.HasAnyRole(RoleNames.Administrator, RoleNames.RiskEngineer))
+                    throw new ForbiddenException("Only Administrators or Risk Engineers may modify inspection attachments.");
                 return insp.FacilityId;
 
             case AttachmentEntityType.RiskFinding:
                 var rf = await _db.RiskFindings.AsNoTracking().FirstOrDefaultAsync(r => r.Id == entityId, ct)
                     ?? throw new NotFoundException("RiskFinding", entityId);
                 await _facilityAccess.EnsureFacilityAccessAsync(rf.FacilityId, ct);
+                if (writeAccess && !_currentUser.HasAnyRole(RoleNames.Administrator, RoleNames.RiskEngineer))
+                    throw new ForbiddenException("Only Administrators or Risk Engineers may modify risk finding attachments.");
                 return rf.FacilityId;
 
             case AttachmentEntityType.CorrectiveAction:
                 var act = await _db.CorrectiveActions.AsNoTracking().FirstOrDefaultAsync(a => a.Id == entityId, ct)
                     ?? throw new NotFoundException("CorrectiveAction", entityId);
                 await _facilityAccess.EnsureActionAccessAsync(act, ct);
-                _ = writeAccess;
                 return act.FacilityId;
 
             default:

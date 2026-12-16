@@ -39,6 +39,7 @@ public sealed class AnalyticsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
+        RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
         var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
         if (facilityId.HasValue)
             await _facilityAccess.EnsureFacilityAccessAsync(facilityId.Value, cancellationToken);
@@ -267,6 +268,7 @@ public sealed class AnalyticsController : ControllerBase
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
+        RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
         var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
         var facilities = await _db.Facilities.AsNoTracking()
             .Where(f => restricted == null || restricted.Contains(f.Id))

@@ -18,9 +18,9 @@ public sealed class LocalFileStorageService : IFileStorageService
     public LocalFileStorageService(IOptions<StorageOptions> options)
     {
         var configured = options.Value.LocalBasePath;
-        _basePath = Path.IsPathRooted(configured)
+        _basePath = Path.TrimEndingDirectorySeparator(Path.IsPathRooted(configured)
             ? Path.GetFullPath(configured)
-            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configured));
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configured)));
         Directory.CreateDirectory(_basePath);
     }
 
@@ -65,9 +65,16 @@ public sealed class LocalFileStorageService : IFileStorageService
 
     private string ResolveSafePath(string key)
     {
+        if (string.IsNullOrWhiteSpace(key) || Path.IsPathRooted(key))
+            throw new InvalidOperationException("Invalid storage key.");
+
         var normalized = key.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+        if (normalized.Split(Path.DirectorySeparatorChar).Contains(".."))
+            throw new InvalidOperationException("Attempted path traversal outside storage directory.");
+
         var fullPath = Path.GetFullPath(Path.Combine(_basePath, normalized));
-        if (!fullPath.StartsWith(_basePath, StringComparison.OrdinalIgnoreCase))
+        var baseWithSeparator = _basePath + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(baseWithSeparator, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Attempted path traversal outside storage directory.");
         return fullPath;
     }
