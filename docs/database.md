@@ -1,8 +1,8 @@
 # RiskOps Database Schema (Microsoft SQL Server)
 
 The relational schema is defined via EF Core 10 Code-First in `RiskOpsDbContext` and emitted as:
-- Migrations: `*_InitialCreate.cs`, `*_AddPerformanceIndexes.cs`, and `*_AddIdempotencyRecords.cs` under `src/RiskOps.Infrastructure/Persistence/Migrations/`
-- Idempotent T-SQL scripts: `infra/sql/001_InitialCreate.sql`, `infra/sql/002_AddPerformanceIndexes.sql`, `infra/sql/003_AddIdempotencyRecords.sql`, and combined `infra/sql/full_idempotent.sql`
+- Migrations: `*_InitialCreate.cs`, `*_AddPerformanceIndexes.cs`, `*_AddIdempotencyRecords.cs`, and `*_AddEnterpriseFeatures.cs` under `src/RiskOps.Infrastructure/Persistence/Migrations/`
+- Idempotent T-SQL scripts: `infra/sql/001_InitialCreate.sql`, `infra/sql/002_AddPerformanceIndexes.sql`, `infra/sql/003_AddIdempotencyRecords.sql`, `infra/sql/004_AddEnterpriseFeatures.sql`, and combined `infra/sql/full_idempotent.sql`
 
 ## Entity-Relationship Diagram
 
@@ -30,6 +30,14 @@ erDiagram
     CorrectiveActions ||--o{ ActionHistory : logs_transitions
     AspNetUsers ||--o{ RefreshTokens : holds
     Organizations ||--o{ IdempotencyRecords : deduplicates
+    AspNetUsers ||--o{ Notifications : receives
+    AspNetUsers ||--o| NotificationPreferences : configures
+    Organizations ||--o{ InspectionTemplates : defines
+    InspectionTemplates ||--o{ InspectionTemplateItems : contains
+    InspectionTemplates ||--o{ Inspections : templates
+    Inspections ||--o| Inspections : spawns_next_cycle
+    CorrectiveActions ||--o| CorrectiveActions : depends_on
+    Organizations ||--o| EscalationPolicies : tunes
 ```
 
 ## Key Relational Integrity Rules
@@ -43,10 +51,14 @@ erDiagram
    - `CK_RiskAssessments_Likelihood` / `Severity` / `Score`: same invariants on immutable history
    - `CK_CorrectiveActions_Progress`: `BETWEEN 0 AND 100`
    - `CK_CorrectiveActions_Escalation`: `BETWEEN 0 AND 3`
+   - `CK_Inspections_Recurrence`: `IS NULL OR BETWEEN 7 AND 365`
+   - `CK_EscalationPolicies_Tier1`: `BETWEEN 1 AND 180`
+   - `CK_EscalationPolicies_Tier2`: `> [Tier1MaxDays] AND <= 365`
+   - `CK_EscalationPolicies_Reminder`: `BETWEEN 0 AND 30`
 4. **Unique Constraints & Indexes:**
-   - Unique `Organizations(Code)`, `RefreshTokens(TokenHash)`, and `IdempotencyRecords(OrganizationId, UserId, RouteKey, IdempotencyKey)`
+   - Unique `Organizations(Code)`, `RefreshTokens(TokenHash)`, `IdempotencyRecords(OrganizationId, UserId, RouteKey, IdempotencyKey)`, `NotificationPreferences(OrganizationId, UserId)`, `EscalationPolicies(OrganizationId)`, and `InspectionTemplates(OrganizationId, Name)`
    - Tenant-scoped unique codes: `(OrganizationId, Code)`, `(OrganizationId, AssetTag)`, `(OrganizationId, InspectionNumber)`, `(OrganizationId, FindingCode)`, `(OrganizationId, ActionCode)`, `(OrganizationId, Version)`
-   - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, `(Status, DueDate, IsOverdue)`, `(ExpiresAt, RevokedAt)`, `IdempotencyRecords(CreatedAt)`, and `(OrganizationId, OccurredAt)`.
+   - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, `(Status, DueDate, IsOverdue)`, `(ExpiresAt, RevokedAt)`, `IdempotencyRecords(CreatedAt)`, `Notifications(OrganizationId, RecipientUserId, IsRead, CreatedAt)`, `InspectionTemplates(OrganizationId, IsActive, InspectionType)`, `InspectionTemplateItems(OrganizationId, TemplateId, SortOrder)`, `Inspections(TemplateId)`, `Inspections(SpawnedNextInspectionId)`, `CorrectiveActions(DependsOnActionId)`, and `(OrganizationId, OccurredAt)`.
 5. **UTC Timestamps:** Every `datetime2` timestamp is normalized and stored in UTC.
 6. **Multi-Tenant Query Filters:** Every tenant entity defines an EF Core global query filter on `OrganizationId == CurrentOrgId` (fails closed to empty GUID when unauthenticated).
 7. **Data Retention & Privacy Governance:**

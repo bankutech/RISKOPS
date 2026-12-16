@@ -192,6 +192,8 @@ public sealed class CreateInspectionRequestValidator : AbstractValidator<CreateI
         RuleFor(x => x.ScopeSummary).MaximumLength(1500);
         RuleFor(x => x.AssetIds).Must(ids => ids == null || ids.Count <= 200)
             .WithMessage("Cannot link more than 200 assets in a single inspection request.");
+        RuleFor(x => x.RecurrenceIntervalDays).InclusiveBetween(7, 365).When(x => x.RecurrenceIntervalDays.HasValue)
+            .WithMessage("Recurrence interval must be between 7 and 365 days.");
     }
 }
 
@@ -207,6 +209,8 @@ public sealed class UpdateInspectionRequestValidator : AbstractValidator<UpdateI
         RuleFor(x => x.SummaryNotes).MaximumLength(4000);
         RuleFor(x => x.AssetIds).Must(ids => ids == null || ids.Count <= 200)
             .WithMessage("Cannot link more than 200 assets in a single inspection request.");
+        RuleFor(x => x.RecurrenceIntervalDays).InclusiveBetween(7, 365).When(x => x.RecurrenceIntervalDays.HasValue)
+            .WithMessage("Recurrence interval must be between 7 and 365 days.");
     }
 }
 
@@ -312,5 +316,49 @@ public sealed class AddActionCommentRequestValidator : AbstractValidator<AddActi
     public AddActionCommentRequestValidator()
     {
         RuleFor(x => x.Body).NotEmpty().MaximumLength(2000);
+    }
+}
+
+public sealed class BroadcastAnnouncementRequestValidator : AbstractValidator<BroadcastAnnouncementRequest>
+{
+    public BroadcastAnnouncementRequestValidator()
+    {
+        RuleFor(x => x.Title).NotEmpty().MaximumLength(160);
+        RuleFor(x => x.Message).NotEmpty().MaximumLength(1000);
+        RuleFor(x => x.Severity).IsInEnum();
+        RuleFor(x => x.LinkUrl)
+            .MaximumLength(300)
+            .Must(url => string.IsNullOrWhiteSpace(url) || (url.StartsWith('/') && !url.StartsWith("//")))
+            .WithMessage("LinkUrl must be a relative application path starting with '/'.");
+    }
+}
+
+public sealed class UpsertInspectionTemplateRequestValidator : AbstractValidator<UpsertInspectionTemplateRequest>
+{
+    public UpsertInspectionTemplateRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(160);
+        RuleFor(x => x.InspectionType).IsInEnum();
+        RuleFor(x => x.Description).MaximumLength(600);
+        RuleFor(x => x.Items)
+            .NotEmpty().WithMessage("Template must contain at least one checklist item.")
+            .Must(items => items.Count <= 100).WithMessage("Template cannot exceed 100 checklist items.");
+        RuleForEach(x => x.Items).ChildRules(item =>
+        {
+            item.RuleFor(i => i.Category).IsInEnum();
+            item.RuleFor(i => i.Prompt).NotEmpty().MaximumLength(500);
+            item.RuleFor(i => i.SortOrder).InclusiveBetween(0, 500);
+        });
+    }
+}
+
+public sealed class UpdateEscalationPolicyRequestValidator : AbstractValidator<UpdateEscalationPolicyRequest>
+{
+    public UpdateEscalationPolicyRequestValidator()
+    {
+        RuleFor(x => x.Tier1MaxDays).InclusiveBetween(1, 180);
+        RuleFor(x => x.Tier2MaxDays).GreaterThan(x => x.Tier1MaxDays).LessThanOrEqualTo(365);
+        RuleFor(x => x.ReminderLeadDays).InclusiveBetween(0, 30);
+        RuleFor(x => x.Notes).MaximumLength(500);
     }
 }

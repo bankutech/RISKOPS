@@ -172,3 +172,23 @@ public enum StorageProviderType
     Local = 1,
     AzureBlob = 2
 }
+
+public enum NotificationType
+{
+    InspectionAssigned = 1,
+    InspectionSubmitted = 2,
+    InspectionReviewed = 3,
+    ActionAssigned = 4,
+    ActionSubmitted = 5,
+    ActionVerified = 6,
+    ActionReopened = 7,
+    ActionEscalated = 8,
+    Announcement = 9
+}
+
+public enum NotificationSeverity
+{
+    Info = 1,
+    Warning = 2,
+    Critical = 3
+}

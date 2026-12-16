@@ -490,6 +490,9 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("DependsOnActionId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(4000)
@@ -561,6 +564,8 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("DependsOnActionId");
+
                     b.HasIndex("FacilityId");
 
                     b.HasIndex("RiskFindingId");
@@ -581,6 +586,55 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_CorrectiveActions_Escalation", "[EscalationLevel] BETWEEN 0 AND 3");
 
                             t.HasCheckConstraint("CK_CorrectiveActions_Progress", "[ProgressPercent] BETWEEN 0 AND 100");
+                        });
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.EscalationPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ReminderLeadDays")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("Tier1MaxDays")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Tier2MaxDays")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId")
+                        .IsUnique();
+
+                    b.ToTable("EscalationPolicies", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_EscalationPolicies_Reminder", "[ReminderLeadDays] BETWEEN 0 AND 30");
+
+                            t.HasCheckConstraint("CK_EscalationPolicies_Tier1", "[Tier1MaxDays] BETWEEN 1 AND 180");
+
+                            t.HasCheckConstraint("CK_EscalationPolicies_Tier2", "[Tier2MaxDays] > [Tier1MaxDays] AND [Tier2MaxDays] <= 365");
                         });
                 });
 
@@ -762,8 +816,14 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("LeadInspectorId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("NextScheduledDate")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid>("OrganizationId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("RecurrenceIntervalDays")
+                        .HasColumnType("int");
 
                     b.Property<string>("ReviewNotes")
                         .HasMaxLength(2000)
@@ -788,6 +848,9 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                         .HasMaxLength(1500)
                         .HasColumnType("nvarchar(1500)");
 
+                    b.Property<Guid?>("SpawnedNextInspectionId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTime?>("StartedAt")
                         .HasColumnType("datetime2");
 
@@ -800,6 +863,9 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                     b.Property<string>("SummaryNotes")
                         .HasMaxLength(4000)
                         .HasColumnType("nvarchar(4000)");
+
+                    b.Property<Guid?>("TemplateId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -816,12 +882,19 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("FacilityId");
 
+                    b.HasIndex("SpawnedNextInspectionId");
+
+                    b.HasIndex("TemplateId");
+
                     b.HasIndex("OrganizationId", "InspectionNumber")
                         .IsUnique();
 
                     b.HasIndex("OrganizationId", "FacilityId", "Status", "ScheduledDate");
 
-                    b.ToTable("Inspections", (string)null);
+                    b.ToTable("Inspections", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Inspections_Recurrence", "[RecurrenceIntervalDays] IS NULL OR [RecurrenceIntervalDays] BETWEEN 7 AND 365");
+                        });
                 });
 
             modelBuilder.Entity("RiskOps.Domain.Entities.InspectionAsset", b =>
@@ -892,6 +965,174 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                     b.HasIndex("OrganizationId", "InspectionId", "SortOrder");
 
                     b.ToTable("InspectionItems", (string)null);
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.InspectionTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(600)
+                        .HasColumnType("nvarchar(600)");
+
+                    b.Property<int>("InspectionType")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrganizationId", "Name")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "IsActive", "InspectionType");
+
+                    b.ToTable("InspectionTemplates", (string)null);
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.InspectionTemplateItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Category")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Prompt")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TemplateId");
+
+                    b.HasIndex("OrganizationId", "TemplateId", "SortOrder");
+
+                    b.ToTable("InspectionTemplateItems", (string)null);
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.Notification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsRead")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("LinkUrl")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ReadAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("RecipientUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Severity")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecipientUserId");
+
+                    b.HasIndex("OrganizationId", "RecipientUserId", "IsRead", "CreatedAt");
+
+                    b.ToTable("Notifications", (string)null);
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.NotificationPreference", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("ActionAssignmentsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("AnnouncementsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("EscalationAlertsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("InspectionAssignmentsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("OrganizationId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("NotificationPreferences", (string)null);
                 });
 
             modelBuilder.Entity("RiskOps.Domain.Entities.Organization", b =>
@@ -1463,6 +1704,11 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("RiskOps.Domain.Entities.CorrectiveAction", b =>
                 {
+                    b.HasOne("RiskOps.Domain.Entities.CorrectiveAction", "DependsOnAction")
+                        .WithMany()
+                        .HasForeignKey("DependsOnActionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("RiskOps.Domain.Entities.Facility", "Facility")
                         .WithMany("CorrectiveActions")
                         .HasForeignKey("FacilityId")
@@ -1475,9 +1721,20 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("DependsOnAction");
+
                     b.Navigation("Facility");
 
                     b.Navigation("RiskFinding");
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.EscalationPolicy", b =>
+                {
+                    b.HasOne("RiskOps.Domain.Entities.Organization", null)
+                        .WithMany()
+                        .HasForeignKey("OrganizationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RiskOps.Domain.Entities.Facility", b =>
@@ -1516,7 +1773,21 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("RiskOps.Domain.Entities.Inspection", "SpawnedNextInspection")
+                        .WithMany()
+                        .HasForeignKey("SpawnedNextInspectionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("RiskOps.Domain.Entities.InspectionTemplate", "Template")
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Facility");
+
+                    b.Navigation("SpawnedNextInspection");
+
+                    b.Navigation("Template");
                 });
 
             modelBuilder.Entity("RiskOps.Domain.Entities.InspectionAsset", b =>
@@ -1554,6 +1825,35 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                     b.Navigation("Asset");
 
                     b.Navigation("Inspection");
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.InspectionTemplateItem", b =>
+                {
+                    b.HasOne("RiskOps.Domain.Entities.InspectionTemplate", "Template")
+                        .WithMany("Items")
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Template");
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.Notification", b =>
+                {
+                    b.HasOne("RiskOps.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.NotificationPreference", b =>
+                {
+                    b.HasOne("RiskOps.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RiskOps.Domain.Entities.RefreshToken", b =>
@@ -1672,6 +1972,11 @@ namespace RiskOps.Infrastructure.Persistence.Migrations
                     b.Navigation("Items");
 
                     b.Navigation("RiskFindings");
+                });
+
+            modelBuilder.Entity("RiskOps.Domain.Entities.InspectionTemplate", b =>
+                {
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("RiskOps.Domain.Entities.Organization", b =>

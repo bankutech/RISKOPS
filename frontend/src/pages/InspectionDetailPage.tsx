@@ -201,6 +201,19 @@ export function InspectionDetailPage() {
             <div><div className="kv-label">Reviewer</div><div className="kv-value">{data.reviewedByName ?? 'Pending'}</div></div>
             <div><div className="kv-label">Type</div><div className="kv-value">{formatEnum(data.type)}</div></div>
             <div><div className="kv-label">Approved At</div><div className="kv-value">{formatDateTime(data.approvedAt)}</div></div>
+            {data.templateName && <div><div className="kv-label">Checklist Template</div><div className="kv-value">{data.templateName}</div></div>}
+            {data.recurrenceIntervalDays && (
+              <div>
+                <div className="kv-label">Recurrence</div>
+                <div className="kv-value">
+                  Every {data.recurrenceIntervalDays} days
+                  {data.nextScheduledDate && <> · Next: {formatDate(data.nextScheduledDate)}</>}
+                  {data.spawnedNextInspectionId && (
+                    <> · <Link to={`/inspections/${data.spawnedNextInspectionId}`}>Open Scheduled Draft</Link></>
+                  )}
+                </div>
+              </div>
+            )}
             {data.scopeSummary && <div style={{ gridColumn: '1 / -1' }}><div className="kv-label">Scope</div><div className="kv-value">{data.scopeSummary}</div></div>}
             {data.assets.length > 0 && (
               <div style={{ gridColumn: '1 / -1' }}>

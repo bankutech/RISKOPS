@@ -6,7 +6,7 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { AttachmentPanel, ErrorBanner, LoadingState, ModalDialog } from '../components/UiPrimitives';
-import type { ActionPriority, AssessmentType, CorrectiveActionDetailDto, RiskCategory, RiskFindingDetailDto, RiskFindingStatus, UserDto } from '../types/api';
+import type { ActionPriority, AssessmentType, CorrectiveActionDetailDto, CorrectiveActionSummaryDto, PagedResult, RiskCategory, RiskFindingDetailDto, RiskFindingStatus, UserDto } from '../types/api';
 import { actionBadgeClass, findingBadgeClass, formatDate, formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
 
 const RISK_CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
@@ -45,6 +45,7 @@ export function RiskDetailPage() {
     priority: 'High' as ActionPriority,
     dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
     assignedToUserId: '',
+    dependsOnActionId: '',
   });
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -57,6 +58,12 @@ export function RiskDetailPage() {
     queryKey: ['org-users'],
     queryFn: () => apiRequest<UserDto[]>('/api/v1/admin/users'),
     enabled: canCreateAction,
+  });
+
+  const { data: facilityActions } = useQuery({
+    queryKey: ['facility-actions-prereq', data?.facilityId],
+    queryFn: () => apiRequest<PagedResult<CorrectiveActionSummaryDto>>(`/api/v1/actions?facilityId=${data!.facilityId}&pageSize=50`),
+    enabled: actionOpen && Boolean(data?.facilityId),
   });
 
   const reassess = useMutation({
@@ -93,12 +100,16 @@ export function RiskDetailPage() {
           priority: actForm.priority,
           dueDate: new Date(actForm.dueDate).toISOString(),
           assignedToUserId: actForm.assignedToUserId || null,
+          dependsOnActionId: actForm.dependsOnActionId || null,
         }),
       }),
     onSuccess: (created) => {
       notify(`Created corrective action ${created.actionCode}`, 'success');
       setActionOpen(false);
       void qc.invalidateQueries({ queryKey: ['risk-detail', id] });
+      void qc.invalidateQueries({ queryKey: ['facility-actions-prereq'] });
+      void qc.invalidateQueries({ queryKey: ['actions'] });
+      void qc.invalidateQueries({ queryKey: ['dashboard'] });
       navigate(`/actions/${created.id}`);
     },
     onError: (err) => notify(err instanceof Error ? err.message : 'Failed to create corrective action.', 'error'),
@@ -390,6 +401,17 @@ export function RiskDetailPage() {
             <select id="act-owner" value={actForm.assignedToUserId} onChange={(e) => setActForm({ ...actForm, assignedToUserId: e.target.value })}>
               <option value="">Leave Open / Unassigned</option>
               {users?.filter((u) => u.isActive).map((u) => <option key={u.id} value={u.id}>{u.fullName} ({u.roles.join(', ')})</option>)}
+            </select>
+          </div>
+          <div className="field full">
+            <label htmlFor="act-dep">Prerequisite Action (optional — blocks verification until completed)</label>
+            <select id="act-dep" value={actForm.dependsOnActionId} onChange={(e) => setActForm({ ...actForm, dependsOnActionId: e.target.value })}>
+              <option value="">No Prerequisite Dependency</option>
+              {facilityActions?.items
+                .filter((a) => a.status !== 'Cancelled')
+                .map((a) => (
+                  <option key={a.id} value={a.id}>{a.actionCode} — {a.title} ({formatEnum(a.status)})</option>
+                ))}
             </select>
           </div>
           <div className="field full">

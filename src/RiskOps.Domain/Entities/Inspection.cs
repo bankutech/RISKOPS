@@ -20,8 +20,14 @@ public class Inspection : TenantAuditableEntity
     public string? ScopeSummary { get; set; }
     public string? SummaryNotes { get; set; }
     public string? ReviewNotes { get; set; }
+    public Guid? TemplateId { get; set; }
+    public int? RecurrenceIntervalDays { get; set; }
+    public DateTime? NextScheduledDate { get; set; }
+    public Guid? SpawnedNextInspectionId { get; set; }
 
     public Facility Facility { get; set; } = null!;
+    public InspectionTemplate? Template { get; set; }
+    public Inspection? SpawnedNextInspection { get; set; }
     public ICollection<InspectionAsset> InspectionAssets { get; set; } = new List<InspectionAsset>();
     public ICollection<InspectionItem> Items { get; set; } = new List<InspectionItem>();
     public ICollection<RiskFinding> RiskFindings { get; set; } = new List<RiskFinding>();

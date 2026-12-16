@@ -316,6 +316,60 @@ public sealed class AdminController : ControllerBase
             newConfig.IsActive, newConfig.Notes, _currentUser.FullName, newConfig.CreatedAt));
     }
 
+    [HttpGet("escalation-policy")]
+    public async Task<ActionResult<EscalationPolicyDto>> GetEscalationPolicy(CancellationToken cancellationToken)
+    {
+        var policy = await _db.EscalationPolicies.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.OrganizationId == _currentUser.OrganizationId, cancellationToken);
+
+        if (policy is null)
+            return Ok(new EscalationPolicyDto(7, 14, 3, "Default escalation thresholds.", null));
+
+        return Ok(new EscalationPolicyDto(
+            policy.Tier1MaxDays, policy.Tier2MaxDays, policy.ReminderLeadDays, policy.Notes, policy.UpdatedAt ?? policy.CreatedAt));
+    }
+
+    [HttpPut("escalation-policy")]
+    [Authorize(Roles = RoleNames.Administrator)]
+    public async Task<ActionResult<EscalationPolicyDto>> UpdateEscalationPolicy(
+        [FromBody] UpdateEscalationPolicyRequest request,
+        [FromServices] IValidator<UpdateEscalationPolicyRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        await validator.ValidateAndThrowAsync(request, cancellationToken);
+        RiskOps.Domain.Workflows.CorrectiveActionWorkflow.EnsureEscalationPolicyValid(
+            request.Tier1MaxDays, request.Tier2MaxDays, request.ReminderLeadDays);
+
+        var policy = await _db.EscalationPolicies
+            .FirstOrDefaultAsync(p => p.OrganizationId == _currentUser.OrganizationId, cancellationToken);
+
+        object? previous = null;
+        if (policy is null)
+        {
+            policy = new EscalationPolicy { OrganizationId = _currentUser.OrganizationId };
+            _db.EscalationPolicies.Add(policy);
+        }
+        else
+        {
+            previous = new { policy.Tier1MaxDays, policy.Tier2MaxDays, policy.ReminderLeadDays, policy.Notes };
+        }
+
+        policy.Tier1MaxDays = request.Tier1MaxDays;
+        policy.Tier2MaxDays = request.Tier2MaxDays;
+        policy.ReminderLeadDays = request.ReminderLeadDays;
+        policy.Notes = request.Notes?.Trim();
+
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await _audit.LogAsync("EscalationPolicy.Updated", nameof(EscalationPolicy), policy.Id.ToString(),
+            previousValue: previous,
+            newValue: new { policy.Tier1MaxDays, policy.Tier2MaxDays, policy.ReminderLeadDays, policy.Notes },
+            cancellationToken: cancellationToken);
+
+        return Ok(new EscalationPolicyDto(
+            policy.Tier1MaxDays, policy.Tier2MaxDays, policy.ReminderLeadDays, policy.Notes, policy.UpdatedAt ?? policy.CreatedAt));
+    }
+
     private async Task<List<Guid>> ValidateOrganizationFacilitiesAsync(IReadOnlyList<Guid>? facilityIds, CancellationToken ct)
     {
         if (facilityIds is null || facilityIds.Count == 0) return [];

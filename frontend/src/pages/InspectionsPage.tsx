@@ -6,7 +6,7 @@ import { apiRequest, buildQuery } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination, SortableTh } from '../components/UiPrimitives';
-import type { AssetDto, FacilityOptionDto, InspectionDetailDto, InspectionStatus, InspectionSummaryDto, InspectionType, PagedResult } from '../types/api';
+import type { AssetDto, FacilityOptionDto, InspectionDetailDto, InspectionStatus, InspectionSummaryDto, InspectionTemplateDto, InspectionType, PagedResult } from '../types/api';
 import { formatDate, formatEnum, inspectionBadgeClass } from '../utils/format';
 import { useDebouncedValue } from '../utils/hooks';
 
@@ -37,6 +37,8 @@ export function InspectionsPage() {
     scopeSummary: '',
     assetIds: [] as string[],
     populateDefaultChecklist: true,
+    templateId: '',
+    recurrenceIntervalDays: '',
   });
   const [formError, setFormError] = useState<string | null>(null);
   const [idemKey, setIdemKey] = useState('');
@@ -44,6 +46,12 @@ export function InspectionsPage() {
   const { data: facilities } = useQuery({
     queryKey: ['facility-options'],
     queryFn: () => apiRequest<FacilityOptionDto[]>('/api/v1/facilities/options'),
+  });
+
+  const { data: templates } = useQuery({
+    queryKey: ['inspection-templates-active'],
+    queryFn: () => apiRequest<InspectionTemplateDto[]>('/api/v1/inspections/templates?activeOnly=true'),
+    enabled: modalOpen,
   });
 
   const selectedFacilityId = form.facilityId || facilities?.[0]?.id || '';
@@ -78,7 +86,9 @@ export function InspectionsPage() {
           scheduledDate: new Date(form.scheduledDate).toISOString(),
           scopeSummary: form.scopeSummary || null,
           assetIds: form.assetIds,
-          populateDefaultChecklist: form.populateDefaultChecklist,
+          populateDefaultChecklist: form.templateId ? false : form.populateDefaultChecklist,
+          templateId: form.templateId || null,
+          recurrenceIntervalDays: form.recurrenceIntervalDays ? Number(form.recurrenceIntervalDays) : null,
         }),
       }),
     onSuccess: (created) => {
@@ -172,7 +182,12 @@ export function InspectionsPage() {
                       <td><Link to={`/inspections/${i.id}`} style={{ fontWeight: 600 }}>{i.title}</Link></td>
                       <td>{i.facilityCode}</td>
                       <td>{formatEnum(i.type)}</td>
-                      <td className="tabular">{formatDate(i.scheduledDate)}</td>
+                      <td className="tabular">
+                        {formatDate(i.scheduledDate)}
+                        {i.recurrenceIntervalDays ? (
+                          <div style={{ fontSize: 10.5, color: 'var(--accent)' }}>Every {i.recurrenceIntervalDays}d</div>
+                        ) : null}
+                      </td>
                       <td>{i.leadInspectorName}</td>
                       <td><span className={inspectionBadgeClass(i.status)}>{formatEnum(i.status)}</span></td>
                       <td className="table-align-right tabular">{i.failedItemCount > 0 ? <span className="badge badge-critical">{i.failedItemCount}</span> : '0'}</td>
@@ -255,22 +270,43 @@ export function InspectionsPage() {
             <label htmlFor="ins-date">Scheduled Date</label>
             <input id="ins-date" type="date" value={form.scheduledDate} onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })} />
           </div>
+          <div className="field">
+            <label htmlFor="ins-tpl">Checklist Template</label>
+            <select id="ins-tpl" value={form.templateId} onChange={(e) => setForm({ ...form, templateId: e.target.value })}>
+              <option value="">Standard Default Checklist</option>
+              {templates?.map((t) => (
+                <option key={t.id} value={t.id}>{t.name} ({t.items.length} items)</option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="ins-rec">Recurrence Schedule</label>
+            <select id="ins-rec" value={form.recurrenceIntervalDays} onChange={(e) => setForm({ ...form, recurrenceIntervalDays: e.target.value })}>
+              <option value="">One-time Inspection</option>
+              <option value="30">Monthly (Every 30 days)</option>
+              <option value="90">Quarterly (Every 90 days)</option>
+              <option value="180">Semi-Annual (Every 180 days)</option>
+              <option value="365">Annual (Every 365 days)</option>
+            </select>
+          </div>
           <div className="field full">
             <label htmlFor="ins-scope">Scope Summary</label>
             <textarea id="ins-scope" value={form.scopeSummary} onChange={(e) => setForm({ ...form, scopeSummary: e.target.value })} />
           </div>
-          <div className="field full" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <input
-              id="ins-chk"
-              type="checkbox"
-              style={{ width: 'auto' }}
-              checked={form.populateDefaultChecklist}
-              onChange={(e) => setForm({ ...form, populateDefaultChecklist: e.target.checked })}
-            />
-            <label htmlFor="ins-chk" style={{ fontWeight: 400 }}>
-              Auto-populate standard industrial loss-prevention checklist items for this inspection type
-            </label>
-          </div>
+          {!form.templateId && (
+            <div className="field full" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <input
+                id="ins-chk"
+                type="checkbox"
+                style={{ width: 'auto' }}
+                checked={form.populateDefaultChecklist}
+                onChange={(e) => setForm({ ...form, populateDefaultChecklist: e.target.checked })}
+              />
+              <label htmlFor="ins-chk" style={{ fontWeight: 400 }}>
+                Auto-populate standard industrial loss-prevention checklist items for this inspection type
+              </label>
+            </div>
+          )}
         </form>
       </ModalDialog>
     </div>

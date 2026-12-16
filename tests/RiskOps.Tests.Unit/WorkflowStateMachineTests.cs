@@ -68,4 +68,49 @@ public sealed class WorkflowStateMachineTests
         Assert.Equal(expectedOverdue, CorrectiveActionWorkflow.IsOverdue(status, due, now));
         Assert.Equal(expectedTier, CorrectiveActionWorkflow.CalculateEscalationLevel(status, due, now));
     }
+
+    [Theory]
+    [InlineData(-2, 3, 10, 1)]
+    [InlineData(-3, 3, 10, 1)]
+    [InlineData(-4, 3, 10, 2)]
+    [InlineData(-10, 3, 10, 2)]
+    [InlineData(-11, 3, 10, 3)]
+    public void CustomEscalationPolicyThresholds_ComputeExpectedTier(int dueOffsetDays, int tier1Max, int tier2Max, int expectedTier)
+    {
+        var now = new DateTime(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
+        var tier = CorrectiveActionWorkflow.CalculateEscalationLevel(
+            CorrectiveActionStatus.InProgress, now.AddDays(dueOffsetDays), now, tier1Max, tier2Max);
+        Assert.Equal(expectedTier, tier);
+    }
+
+    [Fact]
+    public void EnsureEscalationPolicyValid_RejectsInvertedOrOutOfRangeThresholds()
+    {
+        CorrectiveActionWorkflow.EnsureEscalationPolicyValid(5, 14, 3);
+        Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.EnsureEscalationPolicyValid(0, 14, 3));
+        Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.EnsureEscalationPolicyValid(14, 14, 3));
+        Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.EnsureEscalationPolicyValid(5, 400, 3));
+        Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.EnsureEscalationPolicyValid(5, 14, 31));
+    }
+
+    [Fact]
+    public void EnsurePrerequisiteCompleted_BlocksIncompleteAndAllowsCompleted()
+    {
+        CorrectiveActionWorkflow.EnsurePrerequisiteCompleted(null, null);
+        CorrectiveActionWorkflow.EnsurePrerequisiteCompleted("ACT-2026-0001", CorrectiveActionStatus.Completed);
+
+        var ex = Assert.Throws<ConflictException>(() =>
+            CorrectiveActionWorkflow.EnsurePrerequisiteCompleted("ACT-2026-0001", CorrectiveActionStatus.InProgress));
+        Assert.Equal("prerequisite_action_incomplete", ex.Code);
+    }
+
+    [Fact]
+    public void CalculateNextScheduledDate_EnforcesBoundsAndAddsInterval()
+    {
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc),
+            CorrectiveActionWorkflow.CalculateNextScheduledDate(start, 90));
+        Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.CalculateNextScheduledDate(start, 6));
+        Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.CalculateNextScheduledDate(start, 366));
+    }
 }

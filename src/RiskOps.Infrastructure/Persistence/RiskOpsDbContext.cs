@@ -39,6 +39,11 @@ public sealed class RiskOpsDbContext
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<InspectionTemplate> InspectionTemplates => Set<InspectionTemplate>();
+    public DbSet<InspectionTemplateItem> InspectionTemplateItems => Set<InspectionTemplateItem>();
+    public DbSet<EscalationPolicy> EscalationPolicies => Set<EscalationPolicy>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -197,6 +202,16 @@ public sealed class RiskOpsDbContext
                 .WithMany(f => f.Inspections)
                 .HasForeignKey(i => i.FacilityId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            e.HasOne(i => i.Template)
+                .WithMany()
+                .HasForeignKey(i => i.TemplateId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            e.HasOne(i => i.SpawnedNextInspection)
+                .WithMany()
+                .HasForeignKey(i => i.SpawnedNextInspectionId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         // InspectionAsset
@@ -340,6 +355,11 @@ public sealed class RiskOpsDbContext
                 .WithMany(r => r.CorrectiveActions)
                 .HasForeignKey(a => a.RiskFindingId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            e.HasOne(a => a.DependsOnAction)
+                .WithMany()
+                .HasForeignKey(a => a.DependsOnActionId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         // ActionComment
@@ -409,6 +429,75 @@ public sealed class RiskOpsDbContext
             e.HasIndex(al => new { al.OrganizationId, al.ActionType });
         });
 
+        // Notifications (scoped per recipient + tenant)
+        builder.Entity<Notification>(e =>
+        {
+            e.ToTable("Notifications");
+            e.Property(n => n.Title).HasMaxLength(160).IsRequired();
+            e.Property(n => n.Message).HasMaxLength(1000).IsRequired();
+            e.Property(n => n.LinkUrl).HasMaxLength(300);
+            e.HasIndex(n => new { n.OrganizationId, n.RecipientUserId, n.IsRead, n.CreatedAt });
+            e.HasQueryFilter(n => n.OrganizationId == CurrentOrgId);
+
+            e.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(n => n.RecipientUserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // NotificationPreferences (1 row per user per tenant)
+        builder.Entity<NotificationPreference>(e =>
+        {
+            e.ToTable("NotificationPreferences");
+            e.HasIndex(p => new { p.OrganizationId, p.UserId }).IsUnique();
+            e.HasQueryFilter(p => p.OrganizationId == CurrentOrgId);
+
+            e.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(p => p.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Custom Inspection Templates
+        builder.Entity<InspectionTemplate>(e =>
+        {
+            e.ToTable("InspectionTemplates");
+            e.Property(t => t.Name).HasMaxLength(160).IsRequired();
+            e.Property(t => t.Description).HasMaxLength(600);
+            ConfigureRowVersion(e.Property(t => t.RowVersion), isSqlServer);
+            e.HasIndex(t => new { t.OrganizationId, t.Name }).IsUnique();
+            e.HasIndex(t => new { t.OrganizationId, t.IsActive, t.InspectionType });
+            e.HasQueryFilter(t => t.OrganizationId == CurrentOrgId);
+        });
+
+        builder.Entity<InspectionTemplateItem>(e =>
+        {
+            e.ToTable("InspectionTemplateItems");
+            e.Property(i => i.Prompt).HasMaxLength(500).IsRequired();
+            e.HasIndex(i => new { i.OrganizationId, i.TemplateId, i.SortOrder });
+            e.HasQueryFilter(i => i.OrganizationId == CurrentOrgId);
+
+            e.HasOne(i => i.Template)
+                .WithMany(t => t.Items)
+                .HasForeignKey(i => i.TemplateId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Per-Organization Escalation Policy
+        builder.Entity<EscalationPolicy>(e =>
+        {
+            e.ToTable("EscalationPolicies");
+            e.Property(p => p.Notes).HasMaxLength(500);
+            ConfigureRowVersion(e.Property(p => p.RowVersion), isSqlServer);
+            e.HasIndex(p => p.OrganizationId).IsUnique();
+            e.HasQueryFilter(p => p.OrganizationId == CurrentOrgId);
+
+            e.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(p => p.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         // Check constraints for domain data integrity on SQL Server
         if (isSqlServer)
         {
@@ -428,6 +517,16 @@ public sealed class RiskOpsDbContext
             {
                 t.HasCheckConstraint("CK_CorrectiveActions_Progress", "[ProgressPercent] BETWEEN 0 AND 100");
                 t.HasCheckConstraint("CK_CorrectiveActions_Escalation", "[EscalationLevel] BETWEEN 0 AND 3");
+            });
+            builder.Entity<Inspection>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_Inspections_Recurrence", "[RecurrenceIntervalDays] IS NULL OR [RecurrenceIntervalDays] BETWEEN 7 AND 365");
+            });
+            builder.Entity<EscalationPolicy>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_EscalationPolicies_Tier1", "[Tier1MaxDays] BETWEEN 1 AND 180");
+                t.HasCheckConstraint("CK_EscalationPolicies_Tier2", "[Tier2MaxDays] > [Tier1MaxDays] AND [Tier2MaxDays] <= 365");
+                t.HasCheckConstraint("CK_EscalationPolicies_Reminder", "[ReminderLeadDays] BETWEEN 0 AND 30");
             });
         }
     }

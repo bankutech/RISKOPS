@@ -173,10 +173,10 @@ export function OverviewPage() {
                       <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                       <Tooltip />
                       <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                      <Bar dataKey="criticalFindings" name="Critical" stackId="a" fill="#dc2626" />
-                      <Bar dataKey="highFindings" name="High" stackId="a" fill="#ea580c" />
-                      <Bar dataKey="moderateFindings" name="Moderate" stackId="a" fill="#ca8a04" />
-                      <Bar dataKey="lowFindings" name="Low" stackId="a" fill="#15803d" />
+                      <Bar dataKey="criticalFindings" name="Critical" stackId="a" fill="#dc2626" isAnimationActive={false} />
+                      <Bar dataKey="highFindings" name="High" stackId="a" fill="#ea580c" isAnimationActive={false} />
+                      <Bar dataKey="moderateFindings" name="Moderate" stackId="a" fill="#ca8a04" isAnimationActive={false} />
+                      <Bar dataKey="lowFindings" name="Low" stackId="a" fill="#15803d" isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
@@ -219,9 +219,9 @@ export function OverviewPage() {
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                     <Tooltip />
                     <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                    <Line type="monotone" dataKey="findingsIdentified" name="Findings Identified" stroke="#1d4ed8" strokeWidth={2} />
-                    <Line type="monotone" dataKey="highOrCriticalIdentified" name="High / Critical" stroke="#dc2626" strokeWidth={2} />
-                    <Line type="monotone" dataKey="actionsCompleted" name="Actions Completed" stroke="#15803d" strokeWidth={2} />
+                    <Line type="monotone" dataKey="findingsIdentified" name="Findings Identified" stroke="#1d4ed8" strokeWidth={2} isAnimationActive={false} />
+                    <Line type="monotone" dataKey="highOrCriticalIdentified" name="High / Critical" stroke="#dc2626" strokeWidth={2} isAnimationActive={false} />
+                    <Line type="monotone" dataKey="actionsCompleted" name="Actions Completed" stroke="#15803d" strokeWidth={2} isAnimationActive={false} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -241,7 +241,7 @@ export function OverviewPage() {
                     <XAxis dataKey="level" tick={{ fontSize: 11.5, fill: '#475569' }} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                     <Tooltip />
-                    <Bar dataKey="count" name="Open Findings">
+                    <Bar dataKey="count" name="Open Findings" isAnimationActive={false}>
                       {data.riskDistribution.map((entry) => (
                         <Cell key={entry.level} fill={LEVEL_COLORS[entry.level] ?? '#64748b'} />
                       ))}

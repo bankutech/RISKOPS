@@ -13,6 +13,7 @@ export function ReportsPage() {
   const [inspectionId, setInspectionId] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [windowDays, setWindowDays] = useState(90);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   const { data: catalog, isLoading, error, refetch } = useQuery({
@@ -56,6 +57,21 @@ export function ReportsPage() {
           `/api/v1/reports/corrective-actions${buildQuery({ facilityId: facilityId || undefined, overdueOnly: true, fromUtc, toUtc })}`,
           'riskops-overdue-actions.pdf',
         );
+      } else if (reportKey === 'asset-maintenance') {
+        await downloadAuthorizedFile(
+          `/api/v1/reports/asset-maintenance${buildQuery({ facilityId: facilityId || undefined, overdueOnly: false, fromUtc, toUtc })}`,
+          'riskops-asset-maintenance.pdf',
+        );
+      } else if (reportKey === 'historical-comparison-pdf') {
+        await downloadAuthorizedFile(
+          `/api/v1/reports/historical-comparison${buildQuery({ facilityId: facilityId || undefined, windowDays, format: 'pdf' })}`,
+          `riskops-historical-comparison-${windowDays}d.pdf`,
+        );
+      } else if (reportKey === 'historical-comparison-csv') {
+        await downloadAuthorizedFile(
+          `/api/v1/reports/historical-comparison${buildQuery({ facilityId: facilityId || undefined, windowDays, format: 'csv' })}`,
+          `riskops-historical-comparison-${windowDays}d.csv`,
+        );
       } else if (reportKey === 'inspection') {
         const target = inspectionId || inspections?.items[0]?.id;
         if (!target) {
@@ -64,7 +80,7 @@ export function ReportsPage() {
         }
         await downloadAuthorizedFile(`/api/v1/reports/inspections/${target}`, 'riskops-inspection-report.pdf');
       }
-      notify('PDF report generated and downloaded.', 'success');
+      notify('Report generated and downloaded.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Report generation failed.', 'error');
     } finally {
@@ -108,6 +124,16 @@ export function ReportsPage() {
                 ))}
               </select>
             </div>
+            <div className="field">
+              <label htmlFor="rep-win">Comparison Window (days)</label>
+              <select id="rep-win" value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))}>
+                <option value={30}>30 Days vs Prior 30</option>
+                <option value={60}>60 Days vs Prior 60</option>
+                <option value={90}>90 Days vs Prior 90</option>
+                <option value={180}>180 Days vs Prior 180</option>
+                <option value={365}>365 Days vs Prior 365</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
@@ -135,7 +161,7 @@ export function ReportsPage() {
                   onClick={() => void generate(item.reportKey)}
                 >
                   <Download size={13} aria-hidden="true" />
-                  {downloadingKey === item.reportKey ? 'Generating...' : 'Download PDF'}
+                  {downloadingKey === item.reportKey ? 'Generating...' : `Download ${item.format}`}
                 </button>
               </div>
             </div>

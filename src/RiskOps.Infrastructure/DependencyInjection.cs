@@ -62,6 +62,7 @@ public static class DependencyInjection
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<IUserDirectoryService, UserDirectoryService>();
         services.AddScoped<IAuditService, AuditService>();
+        services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IReportService, QuestPdfReportService>();
         services.AddScoped<DataSeeder>();
 

@@ -141,6 +141,16 @@ export function ActionDetailPage() {
         </div>
       </div>
 
+      {data.isBlockedByDependency && data.dependsOnActionId && (
+        <div className="alert alert-warn" role="status" style={{ marginBottom: 14 }}>
+          Verification blocked until prerequisite action{' '}
+          <Link to={`/actions/${data.dependsOnActionId}`} className="mono" style={{ fontWeight: 600 }}>
+            {data.dependsOnActionCode}
+          </Link>{' '}
+          is <strong>Completed</strong> (currently {data.dependsOnActionStatus ? formatEnum(data.dependsOnActionStatus) : 'Incomplete'}).
+        </div>
+      )}
+
       <div className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-body">
           <div className="detail-kv">
@@ -148,6 +158,19 @@ export function ActionDetailPage() {
             <div><div className="kv-label">Created By</div><div className="kv-value">{data.createdByName}</div></div>
             <div><div className="kv-label">Verified By</div><div className="kv-value">{data.verifiedByName ?? '—'}</div></div>
             <div><div className="kv-label">Due Date</div><div className="kv-value tabular" style={{ color: data.isOverdue ? 'var(--risk-crit-text)' : undefined }}>{formatDate(data.dueDate)}</div></div>
+            {data.dependsOnActionId && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <div className="kv-label">Prerequisite Dependency</div>
+                <div className="kv-value" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Link to={`/actions/${data.dependsOnActionId}`} style={{ fontWeight: 600 }}>
+                    <span className="mono">{data.dependsOnActionCode}</span> — {data.dependsOnActionTitle}
+                  </Link>
+                  {data.dependsOnActionStatus && (
+                    <span className={actionBadgeClass(data.dependsOnActionStatus)}>{formatEnum(data.dependsOnActionStatus)}</span>
+                  )}
+                </div>
+              </div>
+            )}
             <div style={{ gridColumn: '1 / -1' }}>
               <div className="kv-label">Progress ({data.progressPercent}%)</div>
               <div className="progress-track" style={{ marginTop: 6, height: 8 }}>

@@ -307,6 +307,12 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
         var now = DateTime.UtcNow;
 
+        // Load per-org escalation policies once per pass (defaults: Tier1=7d, Tier2=14d)
+        var policies = await db.EscalationPolicies
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .ToDictionaryAsync(p => p.OrganizationId, cancellationToken);
+
         // Filter at the SQL level so healthy on-time actions are never loaded into memory.
         var candidates = await db.CorrectiveActions
             .IgnoreQueryFilters()
@@ -316,11 +322,16 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
             .ToListAsync(cancellationToken);
 
         var updated = 0;
+        var escalationsToNotify = new List<CorrectiveAction>();
 
         foreach (var action in candidates)
         {
+            var policy = policies.GetValueOrDefault(action.OrganizationId);
+            var t1 = policy?.Tier1MaxDays ?? 7;
+            var t2 = policy?.Tier2MaxDays ?? 14;
+
             var isOverdue = CorrectiveActionWorkflow.IsOverdue(action.Status, action.DueDate, now);
-            var level = CorrectiveActionWorkflow.CalculateEscalationLevel(action.Status, action.DueDate, now);
+            var level = CorrectiveActionWorkflow.CalculateEscalationLevel(action.Status, action.DueDate, now, t1, t2);
 
             if (action.IsOverdue == isOverdue && action.EscalationLevel == level)
                 continue;
@@ -331,6 +342,7 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
             if (level > previousLevel)
             {
                 action.LastEscalatedAt = now;
+                escalationsToNotify.Add(action);
                 db.AuditLogs.Add(new AuditLog
                 {
                     OrganizationId = action.OrganizationId,
@@ -353,6 +365,39 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         {
             await db.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("Overdue escalation pass updated {Count} corrective actions.", updated);
+        }
+
+        if (escalationsToNotify.Count > 0)
+        {
+            var notifier = scope.ServiceProvider.GetRequiredService<INotificationService>();
+            foreach (var action in escalationsToNotify)
+            {
+                var severity = action.EscalationLevel >= 3 ? NotificationSeverity.Critical : NotificationSeverity.Warning;
+                var msg = $"{action.ActionCode} ('{action.Title}') escalated to overdue Tier {action.EscalationLevel} (due {action.DueDate:yyyy-MM-dd}).";
+                var link = $"/actions/{action.Id}";
+                var title = $"Escalation Tier {action.EscalationLevel}: {action.ActionCode}";
+
+                var directRecipients = new List<Guid>();
+                if (action.AssignedToUserId.HasValue) directRecipients.Add(action.AssignedToUserId.Value);
+
+                var fmIds = await db.FacilityManagers
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(fm => fm.OrganizationId == action.OrganizationId && fm.FacilityId == action.FacilityId)
+                    .Select(fm => fm.UserId)
+                    .ToListAsync(cancellationToken);
+                directRecipients.AddRange(fmIds);
+
+                await notifier.NotifyUsersAsync(action.OrganizationId, directRecipients, NotificationType.ActionEscalated, severity, title, msg, link, null, cancellationToken);
+
+                if (action.EscalationLevel >= 2)
+                {
+                    var roles = action.EscalationLevel >= 3
+                        ? new[] { RoleNames.RiskEngineer, RoleNames.Management, RoleNames.Administrator }
+                        : new[] { RoleNames.RiskEngineer };
+                    await notifier.NotifyRoleMembersAsync(action.OrganizationId, roles, NotificationType.ActionEscalated, severity, title, msg, link, null, null, cancellationToken);
+                }
+            }
         }
 
         // Bound RefreshTokens table growth by purging tokens expired/revoked more than 30 days ago.

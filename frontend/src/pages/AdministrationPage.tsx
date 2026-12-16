@@ -4,34 +4,51 @@ import { Plus } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useToast } from '../components/ToastContext';
 import { ErrorBanner, LoadingState, ModalDialog } from '../components/UiPrimitives';
-import type { FacilityOptionDto, OrganizationDto, RiskScoringConfigDto, RoleName, UserDto } from '../types/api';
-import { formatDateTime, roleDisplayName } from '../utils/format';
+import type {
+  EscalationPolicyDto,
+  FacilityOptionDto,
+  InspectionTemplateDto,
+  InspectionType,
+  NotificationSeverity,
+  OrganizationDto,
+  RiskCategory,
+  RiskScoringConfigDto,
+  RoleName,
+  UserDto,
+} from '../types/api';
+import { formatDateTime, formatEnum, roleDisplayName } from '../utils/format';
 
 const ALL_ROLES: RoleName[] = ['Administrator', 'RiskEngineer', 'FacilityManager', 'MaintenanceEngineer', 'Management'];
+const INSPECTION_TYPES: InspectionType[] = ['Scheduled', 'AdHoc', 'FollowUp', 'Impairment', 'NaturalHazardReadiness'];
+const RISK_CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
 
 export function AdministrationPage() {
   const { notify } = useToast();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'users' | 'scoring' | 'org'>('users');
+  const [tab, setTab] = useState<'users' | 'scoring' | 'templates' | 'announcements' | 'org'>('users');
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Administration</h1>
-          <p className="page-subtitle">Manage organization profile, RBAC user access, facility assignments, and versioned risk scoring thresholds.</p>
+          <p className="page-subtitle">Manage organization profile, RBAC access, scoring & escalation thresholds, inspection templates, and announcements.</p>
         </div>
       </div>
 
       <div className="panel">
         <div className="tabs-bar" role="tablist" aria-label="Administration sections">
           <button type="button" role="tab" aria-selected={tab === 'users'} className={`tab-btn ${tab === 'users' ? 'active' : ''}`} onClick={() => setTab('users')}>Users & Roles</button>
-          <button type="button" role="tab" aria-selected={tab === 'scoring'} className={`tab-btn ${tab === 'scoring' ? 'active' : ''}`} onClick={() => setTab('scoring')}>Risk Scoring Matrix Config</button>
+          <button type="button" role="tab" aria-selected={tab === 'scoring'} className={`tab-btn ${tab === 'scoring' ? 'active' : ''}`} onClick={() => setTab('scoring')}>Scoring & Escalation</button>
+          <button type="button" role="tab" aria-selected={tab === 'templates'} className={`tab-btn ${tab === 'templates' ? 'active' : ''}`} onClick={() => setTab('templates')}>Inspection Templates</button>
+          <button type="button" role="tab" aria-selected={tab === 'announcements'} className={`tab-btn ${tab === 'announcements' ? 'active' : ''}`} onClick={() => setTab('announcements')}>Announcements</button>
           <button type="button" role="tab" aria-selected={tab === 'org'} className={`tab-btn ${tab === 'org' ? 'active' : ''}`} onClick={() => setTab('org')}>Organization Profile</button>
         </div>
         <div className="panel-body">
           {tab === 'users' && <UsersTab notify={notify} qc={qc} />}
           {tab === 'scoring' && <ScoringConfigTab notify={notify} qc={qc} />}
+          {tab === 'templates' && <TemplatesTab notify={notify} qc={qc} />}
+          {tab === 'announcements' && <AnnouncementsTab notify={notify} qc={qc} />}
           {tab === 'org' && <OrganizationTab notify={notify} qc={qc} />}
         </div>
       </div>
@@ -347,7 +364,344 @@ function ScoringConfigTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'su
           </table>
         </div>
       </div>
+
+      <EscalationPolicySection notify={notify} qc={qc} />
     </div>
+  );
+}
+
+function EscalationPolicySection({ notify, qc }: { notify: (m: string, v?: 'info' | 'success' | 'error') => void; qc: ReturnType<typeof useQueryClient> }) {
+  const { data } = useQuery({
+    queryKey: ['escalation-policy'],
+    queryFn: () => apiRequest<EscalationPolicyDto>('/api/v1/admin/escalation-policy'),
+  });
+  const [form, setForm] = useState({ tier1MaxDays: 7, tier2MaxDays: 14, reminderLeadDays: 3, notes: '' });
+
+  useEffect(() => {
+    if (!data) return;
+    setForm({
+      tier1MaxDays: data.tier1MaxDays,
+      tier2MaxDays: data.tier2MaxDays,
+      reminderLeadDays: data.reminderLeadDays,
+      notes: data.notes ?? '',
+    });
+  }, [data]);
+
+  const savePolicy = useMutation({
+    mutationFn: () =>
+      apiRequest<EscalationPolicyDto>('/api/v1/admin/escalation-policy', {
+        method: 'PUT',
+        body: JSON.stringify({
+          tier1MaxDays: Number(form.tier1MaxDays),
+          tier2MaxDays: Number(form.tier2MaxDays),
+          reminderLeadDays: Number(form.reminderLeadDays),
+          notes: form.notes || null,
+        }),
+      }),
+    onSuccess: () => {
+      notify('CAPA escalation policy updated', 'success');
+      void qc.invalidateQueries({ queryKey: ['escalation-policy'] });
+      void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
+    },
+    onError: (err) => notify(err instanceof Error ? err.message : 'Could not update escalation policy.', 'error'),
+  });
+
+  return (
+    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
+      <h3 style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 4 }}>CAPA Overdue Escalation Policy</h3>
+      <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
+        Tier 1: 1–{form.tier1MaxDays}d overdue · Tier 2: {form.tier1MaxDays + 1}–{form.tier2MaxDays}d overdue · Tier 3: &gt;{form.tier2MaxDays}d overdue (Executive alert)
+      </p>
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); savePolicy.mutate(); }} className="form-grid">
+        <div className="field">
+          <label htmlFor="esc-t1">Tier 1 Max Overdue Days</label>
+          <input id="esc-t1" type="number" min="1" max="180" value={form.tier1MaxDays} onChange={(e) => setForm({ ...form, tier1MaxDays: Number(e.target.value) })} />
+        </div>
+        <div className="field">
+          <label htmlFor="esc-t2">Tier 2 Max Overdue Days</label>
+          <input id="esc-t2" type="number" min="2" max="365" value={form.tier2MaxDays} onChange={(e) => setForm({ ...form, tier2MaxDays: Number(e.target.value) })} />
+        </div>
+        <div className="field">
+          <label htmlFor="esc-rem">Reminder Lead Days</label>
+          <input id="esc-rem" type="number" min="0" max="30" value={form.reminderLeadDays} onChange={(e) => setForm({ ...form, reminderLeadDays: Number(e.target.value) })} />
+        </div>
+        <div className="field">
+          <label htmlFor="esc-notes">Policy Notes</label>
+          <input id="esc-notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </div>
+        <div className="field full">
+          <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }} disabled={savePolicy.isPending}>
+            Save Escalation Policy
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function TemplatesTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'success' | 'error') => void; qc: ReturnType<typeof useQueryClient> }) {
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ['inspection-templates'],
+    queryFn: () => apiRequest<InspectionTemplateDto[]>('/api/v1/inspections/templates'),
+  });
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState({
+    name: '',
+    inspectionType: 'Scheduled' as InspectionType,
+    description: '',
+    items: [{ category: 'FireProtection' as RiskCategory, prompt: '', sortOrder: 1 }],
+  });
+
+  const createTemplate = useMutation({
+    mutationFn: () =>
+      apiRequest<InspectionTemplateDto>('/api/v1/inspections/templates', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: form.name,
+          inspectionType: form.inspectionType,
+          description: form.description || null,
+          isActive: true,
+          items: form.items.filter((i) => i.prompt.trim()).map((i, idx) => ({
+            category: i.category,
+            prompt: i.prompt.trim(),
+            sortOrder: idx + 1,
+          })),
+        }),
+      }),
+    onSuccess: () => {
+      notify('Inspection template created', 'success');
+      setModalOpen(false);
+      void qc.invalidateQueries({ queryKey: ['inspection-templates'] });
+      void qc.invalidateQueries({ queryKey: ['inspection-templates-active'] });
+    },
+    onError: (err) => notify(err instanceof Error ? err.message : 'Could not save template.', 'error'),
+  });
+
+  const removeTemplate = useMutation({
+    mutationFn: (id: string) => apiRequest<void>(`/api/v1/inspections/templates/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      notify('Template removed or deactivated', 'success');
+      void qc.invalidateQueries({ queryKey: ['inspection-templates'] });
+      void qc.invalidateQueries({ queryKey: ['inspection-templates-active'] });
+    },
+    onError: (err) => notify(err instanceof Error ? err.message : 'Failed to delete template.', 'error'),
+  });
+
+  if (isLoading) return <LoadingState />;
+  if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{data?.length ?? 0} reusable checklist template(s).</p>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={() => {
+            setForm({
+              name: '',
+              inspectionType: 'Scheduled',
+              description: '',
+              items: [{ category: 'FireProtection', prompt: '', sortOrder: 1 }],
+            });
+            setModalOpen(true);
+          }}
+        >
+          <Plus size={13} aria-hidden="true" /> Create Template
+        </button>
+      </div>
+
+      <div className="table-wrapper">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Type</th>
+              <th scope="col" className="table-align-right">Items</th>
+              <th scope="col" className="table-align-right">Uses</th>
+              <th scope="col">Status</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data?.map((t) => (
+              <tr key={t.id}>
+                <td>
+                  <div style={{ fontWeight: 600 }}>{t.name}</div>
+                  {t.description && <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{t.description}</div>}
+                </td>
+                <td>{formatEnum(t.inspectionType)}</td>
+                <td className="table-align-right tabular">{t.items.length}</td>
+                <td className="table-align-right tabular">{t.usageCount}</td>
+                <td><span className={`badge ${t.isActive ? 'badge-low' : 'badge-neutral'}`}>{t.isActive ? 'Active' : 'Inactive'}</span></td>
+                <td>
+                  {t.isActive && (
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => removeTemplate.mutate(t.id)}>
+                      {t.usageCount > 0 ? 'Deactivate' : 'Delete'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <ModalDialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title="Create Custom Inspection Template"
+        size="lg"
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={createTemplate.isPending || !form.name.trim() || !form.items.some((i) => i.prompt.trim())}
+              onClick={() => createTemplate.mutate()}
+            >
+              Save Template
+            </button>
+          </>
+        }
+      >
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="tpl-name">Template Name *</label>
+            <input id="tpl-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="tpl-type">Inspection Type</label>
+            <select id="tpl-type" value={form.inspectionType} onChange={(e) => setForm({ ...form, inspectionType: e.target.value as InspectionType })}>
+              {INSPECTION_TYPES.map((t) => <option key={t} value={t}>{formatEnum(t)}</option>)}
+            </select>
+          </div>
+          <div className="field full">
+            <label htmlFor="tpl-desc">Description</label>
+            <input id="tpl-desc" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </div>
+          <div className="field full">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <label style={{ margin: 0 }}>Checklist Criteria *</label>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setForm((f) => ({
+                  ...f,
+                  items: [...f.items, { category: 'FireProtection', prompt: '', sortOrder: f.items.length + 1 }],
+                }))}
+              >
+                <Plus size={12} aria-hidden="true" /> Add Criterion
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {form.items.map((item, idx) => (
+                <div key={idx} style={{ display: 'grid', gridTemplateColumns: '170px 1fr auto', gap: 6, alignItems: 'center' }}>
+                  <select
+                    aria-label={`Criterion ${idx + 1} category`}
+                    value={item.category}
+                    onChange={(e) => setForm((f) => ({
+                      ...f,
+                      items: f.items.map((row, rIdx) => (rIdx === idx ? { ...row, category: e.target.value as RiskCategory } : row)),
+                    }))}
+                  >
+                    {RISK_CATEGORIES.map((c) => <option key={c} value={c}>{formatEnum(c)}</option>)}
+                  </select>
+                  <input
+                    aria-label={`Criterion ${idx + 1} prompt`}
+                    placeholder="Inspection verification prompt..."
+                    value={item.prompt}
+                    onChange={(e) => setForm((f) => ({
+                      ...f,
+                      items: f.items.map((row, rIdx) => (rIdx === idx ? { ...row, prompt: e.target.value } : row)),
+                    }))}
+                  />
+                  {form.items.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label={`Remove criterion ${idx + 1}`}
+                      onClick={() => setForm((f) => ({ ...f, items: f.items.filter((_, rIdx) => rIdx !== idx) }))}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}
+
+function AnnouncementsTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'success' | 'error') => void; qc: ReturnType<typeof useQueryClient> }) {
+  const [form, setForm] = useState({
+    title: '',
+    message: '',
+    severity: 'Info' as NotificationSeverity,
+    linkUrl: '/analytics',
+  });
+
+  const send = useMutation({
+    mutationFn: () =>
+      apiRequest<{ recipientCount: number }>('/api/v1/notifications/announcements', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: form.title,
+          message: form.message,
+          severity: form.severity,
+          linkUrl: form.linkUrl || null,
+        }),
+      }),
+    onSuccess: (res) => {
+      notify(`Announcement delivered to ${res.recipientCount} active user(s).`, 'success');
+      setForm({ title: '', message: '', severity: 'Info', linkUrl: '/analytics' });
+      void qc.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+    },
+    onError: (err) => notify(err instanceof Error ? err.message : 'Broadcast failed.', 'error'),
+  });
+
+  return (
+    <form
+      className="form-grid"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (!form.title.trim() || !form.message.trim()) {
+          notify('Title and message are required.', 'error');
+          return;
+        }
+        send.mutate();
+      }}
+    >
+      <div className="field">
+        <label htmlFor="ann-title">Announcement Title *</label>
+        <input id="ann-title" placeholder="e.g., Monsoon Readiness Inspection Campaign" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+      </div>
+      <div className="field">
+        <label htmlFor="ann-sev">Severity</label>
+        <select id="ann-sev" value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value as NotificationSeverity })}>
+          <option value="Info">Info</option>
+          <option value="Warning">Warning</option>
+          <option value="Critical">Critical</option>
+        </select>
+      </div>
+      <div className="field full">
+        <label htmlFor="ann-link">Relative Link URL (optional, starts with /)</label>
+        <input id="ann-link" placeholder="/inspections" value={form.linkUrl} onChange={(e) => setForm({ ...form, linkUrl: e.target.value })} />
+      </div>
+      <div className="field full">
+        <label htmlFor="ann-msg">Message *</label>
+        <textarea id="ann-msg" placeholder="Broadcast message delivered to active organization users respecting announcement preferences..." value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
+      </div>
+      <div className="field full">
+        <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }} disabled={send.isPending}>
+          Send Organization Announcement
+        </button>
+      </div>
+    </form>
   );
 }
 

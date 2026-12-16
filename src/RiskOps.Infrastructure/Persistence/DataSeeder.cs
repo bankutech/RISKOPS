@@ -675,9 +675,124 @@ public sealed class DataSeeder
         };
 
         _db.AuditLogs.AddRange(auditEntries);
+
+        // 10. Default Escalation Policies, Custom Inspection Templates & Sample Notifications
+        _db.EscalationPolicies.AddRange(
+            new EscalationPolicy
+            {
+                OrganizationId = apex.Id,
+                Tier1MaxDays = 7,
+                Tier2MaxDays = 14,
+                ReminderLeadDays = 3,
+                Notes = "Standard industrial CAPA SLA escalation ladder (7d / 14d)."
+            },
+            new EscalationPolicy
+            {
+                OrganizationId = meridian.Id,
+                Tier1MaxDays = 5,
+                Tier2MaxDays = 10,
+                ReminderLeadDays = 2,
+                Notes = "Accelerated logistics terminal escalation ladder."
+            });
+
+        var sprinklerTemplate = new InspectionTemplate
+        {
+            OrganizationId = apex.Id,
+            Name = "Fire Protection & Pump Room Deep Check",
+            InspectionType = InspectionType.Scheduled,
+            Description = "Comprehensive NFPA-inspired sprinkler riser, fire pump, and valve supervision checklist (portfolio template).",
+            IsActive = true,
+            Items =
+            [
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.FireProtection, Prompt = "Confirm main riser pressure gauge matches baseline hydraulic demand and check for leaks.", SortOrder = 1 },
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.FireProtection, Prompt = "Verify all control valves are locked open and electronic tamper switches report normal.", SortOrder = 2 },
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.WaterDamage, Prompt = "Inspect suction tank level indicator, anti-vortex plate notes, and low-level alarm test.", SortOrder = 3 },
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.EmergencyPreparedness, Prompt = "Review diesel fire pump fuel reserve, starting battery voltage, and weekly churn log.", SortOrder = 4 }
+            ]
+        };
+
+        var electricalTemplate = new InspectionTemplate
+        {
+            OrganizationId = apex.Id,
+            Name = "Electrical Switchgear & Thermography Readiness",
+            InspectionType = InspectionType.AdHoc,
+            Description = "Targeted switchgear clearance, breaker labeling, and arc-flash readiness checklist.",
+            IsActive = true,
+            Items =
+            [
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.ElectricalHazard, Prompt = "Verify 1-meter arc-flash clearance around all medium- and low-voltage panels.", SortOrder = 1 },
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.ElectricalHazard, Prompt = "Confirm latest infrared thermography survey has no unresolved hot-spot anomalies.", SortOrder = 2 },
+                new InspectionTemplateItem { OrganizationId = apex.Id, Category = RiskCategory.HumanElement, Prompt = "Verify LOTO kits and updated single-line diagrams are accessible inside the electrical room.", SortOrder = 3 }
+            ]
+        };
+
+        _db.InspectionTemplates.AddRange(sprinklerTemplate, electricalTemplate);
+
+        _db.Notifications.AddRange(
+            new Notification
+            {
+                OrganizationId = apex.Id,
+                RecipientUserId = apexAdmin.Id,
+                Type = NotificationType.ActionEscalated,
+                Severity = NotificationSeverity.Critical,
+                Title = "Escalation Tier 3: ACT-2026-0001",
+                Message = "Overdue critical remediation action at Pune facility has crossed the Tier 3 threshold.",
+                LinkUrl = $"/actions/{actions[0].Id}",
+                IsRead = false,
+                CreatedAt = now.AddDays(-1)
+            },
+            new Notification
+            {
+                OrganizationId = apex.Id,
+                RecipientUserId = apexAdmin.Id,
+                Type = NotificationType.InspectionSubmitted,
+                Severity = NotificationSeverity.Info,
+                Title = "Inspection Awaiting Review: INS-2026-0006",
+                Message = "Chennai facility inspection was submitted and is ready for engineering review.",
+                LinkUrl = $"/inspections/{inspections[5].Id}",
+                IsRead = false,
+                CreatedAt = now.AddDays(-2)
+            },
+            new Notification
+            {
+                OrganizationId = apex.Id,
+                RecipientUserId = apexMaint.Id,
+                Type = NotificationType.ActionAssigned,
+                Severity = NotificationSeverity.Warning,
+                Title = "Action Assigned: ACT-2026-0001",
+                Message = "You have an overdue high-priority corrective action requiring evidence upload.",
+                LinkUrl = $"/actions/{actions[0].Id}",
+                IsRead = false,
+                CreatedAt = now.AddDays(-3)
+            },
+            new Notification
+            {
+                OrganizationId = apex.Id,
+                RecipientUserId = apexEngineer.Id,
+                Type = NotificationType.ActionSubmitted,
+                Severity = NotificationSeverity.Info,
+                Title = "Pending Verification: ACT-2026-0005",
+                Message = "Bengaluru remediation evidence was submitted and awaits Risk Engineer verification.",
+                LinkUrl = $"/actions/{actions[4].Id}",
+                IsRead = false,
+                CreatedAt = now.AddDays(-2)
+            },
+            new Notification
+            {
+                OrganizationId = apex.Id,
+                RecipientUserId = apexExec.Id,
+                Type = NotificationType.Announcement,
+                Severity = NotificationSeverity.Info,
+                Title = "Quarterly Executive Risk Pack Ready",
+                Message = "Portfolio risk rankings, historical window comparisons, and asset maintenance reports are now live.",
+                LinkUrl = "/analytics",
+                IsRead = false,
+                CreatedAt = now.AddDays(-1)
+            });
+
         await _db.SaveChangesAsync(cancellationToken);
 
-        _logger.LogInformation("Demo seed complete: 2 organizations, 7 facilities, 30 assets, 9 inspections, 18 risk findings, 16 corrective actions.");
+        _logger.LogInformation("Demo seed complete: 2 organizations, 7 facilities, 30 assets, 9 inspections, 18 risk findings, 16 corrective actions, 2 inspection templates.");
     }
 
     private async Task<ApplicationUser> CreateUserAsync(

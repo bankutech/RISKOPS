@@ -17,12 +17,19 @@ import { act, renderHook } from '@testing-library/react';
 import type { MatrixCellDto } from '../types/api';
 
 function mockFetchOnce(status: number, body: unknown) {
-  return vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-    new Response(JSON.stringify(body), {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.includes('/api/v1/notifications/unread-count')) {
+      return new Response(JSON.stringify({ unreadCount: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(body), {
       status,
       headers: { 'Content-Type': 'application/json' },
-    }),
-  );
+    });
+  });
 }
 
 describe('RiskOps UI Components & Auth Visibility', () => {
@@ -46,16 +53,19 @@ describe('RiskOps UI Components & Auth Visibility', () => {
       },
     });
 
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter>
-        <ToastProvider>
-          <AuthProvider>
-            <AppShell>
-              <div>content</div>
-            </AppShell>
-          </AuthProvider>
-        </ToastProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell>
+                <div>content</div>
+              </AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument());
@@ -81,16 +91,19 @@ describe('RiskOps UI Components & Auth Visibility', () => {
       },
     });
 
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter>
-        <ToastProvider>
-          <AuthProvider>
-            <AppShell>
-              <div>admin content</div>
-            </AppShell>
-          </AuthProvider>
-        </ToastProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell>
+                <div>admin content</div>
+              </AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     await waitFor(() => expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeInTheDocument());
@@ -114,7 +127,12 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     await user.click(screen.getByRole('button', { name: 'Sign In' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Please enter both email address and password.');
 
-    mockFetchOnce(401, { detail: 'Invalid email or password.' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Invalid email or password.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
     await user.type(screen.getByLabelText('Work email'), 'bad@apexindustrial.demo');
     await user.type(screen.getByLabelText('Password'), 'WrongPassword1!');
     await user.click(screen.getByRole('button', { name: 'Sign In' }));
@@ -211,16 +229,19 @@ describe('RiskOps UI Components & Auth Visibility', () => {
       },
     });
 
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter>
-        <ToastProvider>
-          <AuthProvider>
-            <AppShell>
-              <div>content</div>
-            </AppShell>
-          </AuthProvider>
-        </ToastProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell>
+                <div>content</div>
+              </AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
 
     const user = userEvent.setup();
@@ -321,5 +342,65 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     );
 
     expect(await screen.findByText('20 → 3 (-85%)')).toBeInTheDocument();
+  });
+
+  it('displays NotificationCenter unread badge and marks items read', async () => {
+    let unread = 1;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-notif',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-n', organizationId: 'o-1', organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true, email: 'engineer@apexindustrial.demo',
+            fullName: 'Rohan Kulkarni', roles: ['RiskEngineer'], assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/notifications/unread-count')) {
+        return new Response(JSON.stringify({ unreadCount: unread }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/notifications/read-all') && init?.method === 'POST') {
+        unread = 0;
+        return new Response(JSON.stringify({ updated: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/notifications?')) {
+        return new Response(JSON.stringify({
+          items: [{
+            id: 'n-1', type: 'ActionEscalated', severity: 'Critical',
+            title: 'Escalation Tier 3: ACT-2026-0001',
+            message: 'Past due action requires review.',
+            linkUrl: '/actions/a-1', isRead: unread === 0, readAt: null,
+            createdAt: '2026-12-16T00:00:00Z',
+          }],
+          page: 1, pageSize: 20, totalCount: 1, totalPages: 1,
+          hasPreviousPage: false, hasNextPage: false, unreadCount: unread,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell><div>body</div></AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' });
+    await user.click(bell);
+    expect(await screen.findByText('Escalation Tier 3: ACT-2026-0001')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Mark All Read' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument());
   });
 });

@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiRequest, buildQuery } from '../api/client';
 import { ErrorBanner, LoadingState, RiskMatrix } from '../components/UiPrimitives';
-import type { DashboardDto, FacilityOptionDto } from '../types/api';
-import { formatEnum } from '../utils/format';
+import type { DashboardDto, FacilityOptionDto, RiskIntelligenceDto } from '../types/api';
+import { formatEnum, riskBadgeClass } from '../utils/format';
 import { Link, useNavigate } from 'react-router-dom';
 
 export function AnalyticsPage() {
@@ -23,6 +23,19 @@ export function AnalyticsPage() {
     queryFn: ({ signal }) =>
       apiRequest<DashboardDto>(
         `/api/v1/analytics/dashboard${buildQuery({
+          facilityId,
+          fromUtc: fromDate ? new Date(fromDate).toISOString() : undefined,
+          toUtc: toDate ? new Date(`${toDate}T23:59:59Z`).toISOString() : undefined,
+        })}`,
+        { signal },
+      ),
+  });
+
+  const { data: intel } = useQuery({
+    queryKey: ['analytics-intelligence', facilityId, fromDate, toDate],
+    queryFn: ({ signal }) =>
+      apiRequest<RiskIntelligenceDto>(
+        `/api/v1/analytics/intelligence${buildQuery({
           facilityId,
           fromUtc: fromDate ? new Date(fromDate).toISOString() : undefined,
           toUtc: toDate ? new Date(`${toDate}T23:59:59Z`).toISOString() : undefined,
@@ -60,6 +73,114 @@ export function AnalyticsPage() {
         </div>
       </div>
 
+      {intel && (
+        <>
+          <div className="kpi-grid" style={{ marginBottom: 16 }}>
+            <div className="kpi-card">
+              <div className="kpi-label">Inspection Completion</div>
+              <div className="kpi-value">{intel.inspectionCompletionRatePct.toFixed(1)}%</div>
+              <div className="kpi-meta">{intel.upcomingScheduledInspectionsCount} upcoming (30d)</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">CAPA On-Time Closure</div>
+              <div className="kpi-value">{intel.capaOnTimeClosureRatePct.toFixed(1)}%</div>
+              <div className="kpi-meta">Escalation Tiers: {intel.escalationPolicy.tier1MaxDays}d / {intel.escalationPolicy.tier2MaxDays}d</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Avg Score Reduction</div>
+              <div className="kpi-value">{intel.averageScoreReductionPct.toFixed(1)}%</div>
+              <div className="kpi-meta">{intel.reassessedFindingsCount} reassessed finding(s)</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Overdue PM Assets</div>
+              <div className="kpi-value" style={{ color: intel.overdueMaintenanceAssetsCount > 0 ? 'var(--risk-crit-text)' : undefined }}>
+                {intel.overdueMaintenanceAssetsCount}
+              </div>
+              <div className="kpi-meta">Scheduled maintenance past due</div>
+            </div>
+          </div>
+
+          <div className="grid-2" style={{ marginBottom: 16 }}>
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2 className="panel-title">Facility Risk Rankings</h2>
+                  <p className="panel-subtitle">Ordered by weighted exposure index (worst first)</p>
+                </div>
+              </div>
+              <div className="table-wrapper" tabIndex={0} role="region" aria-label="Facility risk rankings">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">#</th>
+                      <th scope="col">Facility</th>
+                      <th scope="col" className="table-align-right">Index</th>
+                      <th scope="col" className="table-align-right">Crit/High</th>
+                      <th scope="col" className="table-align-right">Overdue</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {intel.facilityRankings.map((r) => (
+                      <tr key={r.facilityId}>
+                        <td className="mono">{r.rank}</td>
+                        <td>
+                          <Link to={`/facilities/${r.facilityId}`} style={{ fontWeight: 600 }}>{r.facilityName}</Link>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{r.facilityCode}</div>
+                        </td>
+                        <td className="table-align-right mono" style={{ fontWeight: 700 }}>{r.weightedRiskIndex}</td>
+                        <td className="table-align-right tabular">{r.criticalFindings} / {r.highFindings}</td>
+                        <td className="table-align-right tabular" style={{ color: r.overdueActions > 0 ? 'var(--risk-crit-text)' : undefined }}>{r.overdueActions}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ padding: '8px 14px', fontSize: 11, color: 'var(--text-muted)', borderTop: '1px solid var(--border)' }}>
+                {intel.indexDisclaimer}
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2 className="panel-title">Reassessment Recommendations ({intel.reassessmentRecommendations.length})</h2>
+                  <p className="panel-subtitle">Findings needing post-mitigation or periodic review</p>
+                </div>
+              </div>
+              <div className="table-wrapper" tabIndex={0} role="region" aria-label="Reassessment recommendations">
+                {intel.reassessmentRecommendations.length === 0 ? (
+                  <div className="panel-body" style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>
+                    No findings currently require reassessment.
+                  </div>
+                ) : (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Finding</th>
+                        <th scope="col">Level</th>
+                        <th scope="col">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {intel.reassessmentRecommendations.map((rec) => (
+                        <tr key={rec.riskFindingId}>
+                          <td>
+                            <Link to={`/risks/${rec.riskFindingId}`} style={{ fontWeight: 600 }}>{rec.title}</Link>
+                            <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{rec.findingCode} · {rec.facilityCode}</div>
+                          </td>
+                          <td><span className={riskBadgeClass(rec.currentLevel)}>{rec.currentLevel} ({rec.currentScore})</span></td>
+                          <td style={{ fontSize: 12 }}>{rec.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </section>
+          </div>
+        </>
+      )}
+
       <div className="grid-2">
         <section className="panel">
           <div className="panel-header"><h2 className="panel-title">Findings by Risk Category</h2></div>
@@ -70,7 +191,7 @@ export function AnalyticsPage() {
                 <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
                 <YAxis type="category" dataKey="label" width={135} tick={{ fontSize: 11, fill: '#475569' }} />
                 <Tooltip />
-                <Bar dataKey="count" name="Findings" fill="#1d4ed8" />
+                <Bar dataKey="count" name="Findings" fill="#1d4ed8" isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -101,9 +222,9 @@ export function AnalyticsPage() {
               <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
               <Tooltip />
               <Legend wrapperStyle={{ fontSize: 11.5 }} />
-              <Line type="monotone" dataKey="averageAssessmentScore" name="Avg Risk Score" stroke="#ea580c" strokeWidth={2} />
-              <Line type="monotone" dataKey="inspectionsApproved" name="Inspections Approved" stroke="#1d4ed8" strokeWidth={2} />
-              <Line type="monotone" dataKey="actionsCompleted" name="Actions Completed" stroke="#15803d" strokeWidth={2} />
+              <Line type="monotone" dataKey="averageAssessmentScore" name="Avg Risk Score" stroke="#ea580c" strokeWidth={2} isAnimationActive={false} />
+              <Line type="monotone" dataKey="inspectionsApproved" name="Inspections Approved" stroke="#1d4ed8" strokeWidth={2} isAnimationActive={false} />
+              <Line type="monotone" dataKey="actionsCompleted" name="Actions Completed" stroke="#15803d" strokeWidth={2} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>

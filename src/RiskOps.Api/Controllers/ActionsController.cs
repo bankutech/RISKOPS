@@ -25,19 +25,29 @@ public sealed class ActionsController : ControllerBase
     private readonly IFacilityAccessService _facilityAccess;
     private readonly IUserDirectoryService _userDirectory;
     private readonly IAuditService _audit;
+    private readonly INotificationService _notifications;
 
     public ActionsController(
         RiskOpsDbContext db,
         ICurrentUserService currentUser,
         IFacilityAccessService facilityAccess,
         IUserDirectoryService userDirectory,
-        IAuditService audit)
+        IAuditService audit,
+        INotificationService notifications)
     {
         _db = db;
         _currentUser = currentUser;
         _facilityAccess = facilityAccess;
         _userDirectory = userDirectory;
         _audit = audit;
+        _notifications = notifications;
+    }
+
+    private async Task<(int Tier1, int Tier2)> GetEscalationThresholdsAsync(CancellationToken ct)
+    {
+        var policy = await _db.EscalationPolicies.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.OrganizationId == _currentUser.OrganizationId, ct);
+        return (policy?.Tier1MaxDays ?? 7, policy?.Tier2MaxDays ?? 14);
     }
 
     [HttpGet]
@@ -78,10 +88,12 @@ public sealed class ActionsController : ControllerBase
 
         var total = await query.CountAsync(cancellationToken);
         var rows = await query
+            .Include(a => a.DependsOnAction)
             .Skip((pageQuery.Page - 1) * pageQuery.PageSize)
             .Take(pageQuery.PageSize)
             .ToListAsync(cancellationToken);
 
+        var (t1, t2) = await GetEscalationThresholdsAsync(cancellationToken);
         var users = await _userDirectory.GetUsersByIdsAsync(
             rows.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value), cancellationToken);
 
@@ -92,8 +104,9 @@ public sealed class ActionsController : ControllerBase
             a.AssignedToUserId.HasValue ? users.GetValueOrDefault(a.AssignedToUserId.Value)?.FullName : null,
             a.DueDate, a.ProgressPercent,
             CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now),
-            CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now),
-            a.CompletedAt, a.CreatedAt)).ToList();
+            CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now, t1, t2),
+            a.CompletedAt, a.CreatedAt,
+            a.DependsOnActionId, a.DependsOnAction?.ActionCode, a.DependsOnAction?.Status)).ToList();
 
         return Ok(new PagedResult<CorrectiveActionSummaryDto>(items, pageQuery.Page, pageQuery.PageSize, total));
     }
@@ -128,6 +141,7 @@ public sealed class ActionsController : ControllerBase
         var users = await _userDirectory.GetUsersByIdsAsync(
             rows.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value), cancellationToken);
 
+        var (t1, t2) = await GetEscalationThresholdsAsync(cancellationToken);
         var sb = new StringBuilder();
         sb.AppendLine("ActionCode,FacilityCode,RiskFindingCode,Title,Priority,Status,Assignee,DueDateUtc,ProgressPercent,Overdue,EscalationLevel");
         foreach (var a in rows)
@@ -143,7 +157,7 @@ public sealed class ActionsController : ControllerBase
                 a.DueDate.ToString("O"),
                 a.ProgressPercent,
                 CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now),
-                CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now)));
+                CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now, t1, t2)));
         }
 
         return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv; charset=utf-8", $"riskops-corrective-actions-{DateTime.UtcNow:yyyyMMdd}.csv");
@@ -185,6 +199,16 @@ public sealed class ActionsController : ControllerBase
             throw new ValidationDomainException("Assigned employee was not found in your organization.");
         }
 
+        if (request.DependsOnActionId.HasValue)
+        {
+            var prereq = await _db.CorrectiveActions.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == request.DependsOnActionId.Value && x.FacilityId == finding.FacilityId, cancellationToken)
+                ?? throw new ValidationDomainException("Prerequisite action must belong to the same facility and organization.");
+            if (prereq.Status == CorrectiveActionStatus.Cancelled)
+                throw new ValidationDomainException("Cannot depend on a cancelled corrective action.");
+        }
+
+        var (t1, t2) = await GetEscalationThresholdsAsync(cancellationToken);
         var now = DateTime.UtcNow;
         var initialStatus = request.AssignedToUserId.HasValue ? CorrectiveActionStatus.Assigned : CorrectiveActionStatus.Open;
         var dueUtc = request.DueDate.ToUniversalTime();
@@ -195,6 +219,7 @@ public sealed class ActionsController : ControllerBase
             ActionCode = string.Empty,
             FacilityId = finding.FacilityId,
             RiskFindingId = finding.Id,
+            DependsOnActionId = request.DependsOnActionId,
             Title = request.Title.Trim(),
             Description = request.Description.Trim(),
             Priority = request.Priority,
@@ -204,7 +229,7 @@ public sealed class ActionsController : ControllerBase
             DueDate = dueUtc,
             ProgressPercent = 0,
             IsOverdue = CorrectiveActionWorkflow.IsOverdue(initialStatus, dueUtc, now),
-            EscalationLevel = CorrectiveActionWorkflow.CalculateEscalationLevel(initialStatus, dueUtc, now)
+            EscalationLevel = CorrectiveActionWorkflow.CalculateEscalationLevel(initialStatus, dueUtc, now, t1, t2)
         };
 
         action.History.Add(new ActionHistory
@@ -229,8 +254,18 @@ public sealed class ActionsController : ControllerBase
 
         await _audit.LogAsync("CorrectiveAction.Created", nameof(CorrectiveAction), action.Id.ToString(),
             facilityId: action.FacilityId,
-            newValue: new { action.ActionCode, action.Title, action.Priority, action.Status, action.DueDate, action.AssignedToUserId },
+            newValue: new { action.ActionCode, action.Title, action.Priority, action.Status, action.DueDate, action.AssignedToUserId, action.DependsOnActionId },
             cancellationToken: cancellationToken);
+
+        if (action.AssignedToUserId.HasValue && action.AssignedToUserId.Value != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [action.AssignedToUserId.Value],
+                NotificationType.ActionAssigned, NotificationSeverity.Info,
+                $"Action Assigned: {action.ActionCode}",
+                $"You were assigned '{action.Title}' (due {action.DueDate:yyyy-MM-dd}).",
+                $"/actions/{action.Id}", _currentUser.UserId, cancellationToken);
+        }
 
         var dto = await LoadDetailAsync(action.Id, cancellationToken);
         await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
@@ -277,6 +312,16 @@ public sealed class ActionsController : ControllerBase
             previousValue: new { status = prevStatus, assignedToUserId = prevAssignee },
             newValue: new { status = action.Status, assignedToUserId = action.AssignedToUserId },
             cancellationToken: cancellationToken);
+
+        if (request.AssignedToUserId != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [request.AssignedToUserId],
+                NotificationType.ActionAssigned, NotificationSeverity.Info,
+                $"Action Assigned: {action.ActionCode}",
+                $"You were assigned '{action.Title}' (due {action.DueDate:yyyy-MM-dd}).",
+                $"/actions/{action.Id}", _currentUser.UserId, cancellationToken);
+        }
 
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
@@ -404,6 +449,13 @@ public sealed class ActionsController : ControllerBase
             facilityId: action.FacilityId, previousValue: new { status = prev },
             newValue: new { status = action.Status, action.CompletionNotes }, cancellationToken: cancellationToken);
 
+        await _notifications.NotifyRoleMembersAsync(
+            _currentUser.OrganizationId, [RoleNames.RiskEngineer, RoleNames.Administrator],
+            NotificationType.ActionSubmitted, NotificationSeverity.Info,
+            $"Pending Verification: {action.ActionCode}",
+            $"'{action.Title}' was submitted with completion evidence and awaits verification.",
+            $"/actions/{action.Id}", excludeUserId: _currentUser.UserId, createdByUserId: _currentUser.UserId, cancellationToken);
+
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
 
@@ -414,12 +466,15 @@ public sealed class ActionsController : ControllerBase
         [FromBody] VerifyActionRequest? request,
         CancellationToken cancellationToken)
     {
-        var action = await _db.CorrectiveActions.FirstOrDefaultAsync(a => a.Id == id, cancellationToken)
+        var action = await _db.CorrectiveActions
+            .Include(a => a.DependsOnAction)
+            .FirstOrDefaultAsync(a => a.Id == id, cancellationToken)
             ?? throw new NotFoundException("CorrectiveAction", id);
         await _facilityAccess.EnsureFacilityAccessAsync(action.FacilityId, cancellationToken);
 
         var prev = action.Status;
         CorrectiveActionWorkflow.EnsureTransition(prev, CorrectiveActionStatus.Completed);
+        CorrectiveActionWorkflow.EnsurePrerequisiteCompleted(action.DependsOnAction?.ActionCode, action.DependsOnAction?.Status);
 
         var now = DateTime.UtcNow;
         action.Status = CorrectiveActionStatus.Completed;
@@ -446,6 +501,16 @@ public sealed class ActionsController : ControllerBase
             facilityId: action.FacilityId, previousValue: new { status = prev },
             newValue: new { status = action.Status, verificationNotes = action.VerificationNotes }, cancellationToken: cancellationToken);
 
+        if (action.AssignedToUserId.HasValue && action.AssignedToUserId.Value != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [action.AssignedToUserId.Value],
+                NotificationType.ActionVerified, NotificationSeverity.Info,
+                $"Action Verified: {action.ActionCode}",
+                $"'{action.Title}' was verified and closed.",
+                $"/actions/{action.Id}", _currentUser.UserId, cancellationToken);
+        }
+
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
 
@@ -466,12 +531,13 @@ public sealed class ActionsController : ControllerBase
         var prev = action.Status;
         CorrectiveActionWorkflow.EnsureTransition(prev, CorrectiveActionStatus.Reopened);
 
+        var (t1, t2) = await GetEscalationThresholdsAsync(cancellationToken);
         var now = DateTime.UtcNow;
         action.Status = CorrectiveActionStatus.Reopened;
         action.RejectionReason = request.Reason.Trim();
         action.ProgressPercent = Math.Min(action.ProgressPercent, 75);
         action.IsOverdue = CorrectiveActionWorkflow.IsOverdue(action.Status, action.DueDate, now);
-        action.EscalationLevel = CorrectiveActionWorkflow.CalculateEscalationLevel(action.Status, action.DueDate, now);
+        action.EscalationLevel = CorrectiveActionWorkflow.CalculateEscalationLevel(action.Status, action.DueDate, now, t1, t2);
 
         _db.ActionHistories.Add(new ActionHistory
         {
@@ -488,6 +554,16 @@ public sealed class ActionsController : ControllerBase
         await _audit.LogAsync("CorrectiveAction.Reopened", nameof(CorrectiveAction), id.ToString(),
             facilityId: action.FacilityId, previousValue: new { status = prev },
             newValue: new { status = action.Status, reason = action.RejectionReason }, cancellationToken: cancellationToken);
+
+        if (action.AssignedToUserId.HasValue && action.AssignedToUserId.Value != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [action.AssignedToUserId.Value],
+                NotificationType.ActionReopened, NotificationSeverity.Warning,
+                $"Action Reopened: {action.ActionCode}",
+                $"'{action.Title}' was reopened: {action.RejectionReason}",
+                $"/actions/{action.Id}", _currentUser.UserId, cancellationToken);
+        }
 
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
@@ -624,12 +700,14 @@ public sealed class ActionsController : ControllerBase
             .AsSplitQuery()
             .Include(x => x.Facility)
             .Include(x => x.RiskFinding)
+            .Include(x => x.DependsOnAction)
             .Include(x => x.Comments)
             .Include(x => x.History)
             .FirstOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new NotFoundException("CorrectiveAction", id);
 
         await _facilityAccess.EnsureActionAccessAsync(a, ct);
+        var (t1, t2) = await GetEscalationThresholdsAsync(ct);
 
         var userIds = new List<Guid> { a.CreatedByUserId };
         if (a.AssignedToUserId.HasValue) userIds.Add(a.AssignedToUserId.Value);
@@ -650,7 +728,7 @@ public sealed class ActionsController : ControllerBase
             a.DueDate, a.StartedAt, a.SubmittedForVerificationAt, a.CompletedAt, a.VerifiedAt, a.CancelledAt,
             a.ProgressPercent, a.CompletionNotes, a.VerificationNotes, a.RejectionReason, a.CancellationReason,
             CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now),
-            CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now),
+            CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now, t1, t2),
             a.LastEscalatedAt,
             a.Comments.OrderBy(c => c.CreatedAt).Select(c => new ActionCommentDto(
                 c.Id, c.CorrectiveActionId, c.AuthorUserId,
@@ -662,6 +740,9 @@ public sealed class ActionsController : ControllerBase
                 h.Comment, h.ChangedAt)).ToList(),
             CorrectiveActionWorkflow.GetAllowedNextStates(a.Status),
             CodeAndConcurrencyHelper.EncodeRowVersion(a.RowVersion),
-            a.CreatedAt, a.UpdatedAt);
+            a.CreatedAt, a.UpdatedAt,
+            a.DependsOnActionId, a.DependsOnAction?.ActionCode, a.DependsOnAction?.Title,
+            a.DependsOnAction?.Status,
+            a.DependsOnActionId.HasValue && a.DependsOnAction is not null && a.DependsOnAction.Status != CorrectiveActionStatus.Completed);
     }
 }

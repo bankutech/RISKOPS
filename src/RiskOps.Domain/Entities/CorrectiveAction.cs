@@ -29,9 +29,11 @@ public class CorrectiveAction : TenantAuditableEntity
     public bool IsOverdue { get; set; }
     public int EscalationLevel { get; set; }
     public DateTime? LastEscalatedAt { get; set; }
+    public Guid? DependsOnActionId { get; set; }
 
     public Facility Facility { get; set; } = null!;
     public RiskFinding RiskFinding { get; set; } = null!;
+    public CorrectiveAction? DependsOnAction { get; set; }
     public ICollection<ActionComment> Comments { get; set; } = new List<ActionComment>();
     public ICollection<ActionHistory> History { get; set; } = new List<ActionHistory>();
 }

@@ -51,7 +51,7 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
     const pdfBtn = page.getByRole('button', { name: 'Portfolio Executive PDF' });
     await expect(pdfBtn).toBeVisible();
     await expect(page.getByText('Facility Risk Comparison')).toBeVisible();
-    await page.waitForTimeout(400); // allow Recharts SVG animation frame to settle
+    await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'overview.png'), fullPage: true });
 
     const facSelect = page.getByLabel('Filter dashboard by facility');
@@ -106,9 +106,14 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
 
     await page.getByRole('link', { name: 'Analytics' }).click();
     await expect(page.getByRole('heading', { name: 'Analytics & Exposure Trends' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Facility Risk Rankings' })).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'analytics.png'), fullPage: true });
 
     await page.getByRole('link', { name: 'Reports' }).click();
     await expect(page.getByRole('heading', { name: 'Management Reports' })).toBeVisible();
+    await expect(page.getByText('Asset Maintenance & Lifecycle Report')).toBeVisible();
+    await expect(page.getByText('Historical Comparison Export (CSV)')).toBeVisible();
 
     await page.getByRole('link', { name: 'Audit Logs' }).click();
     await expect(page.getByRole('heading', { name: 'Audit Logs' })).toBeVisible();
@@ -207,5 +212,175 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
     await page.getByLabel('Rationale *').fill('Post-remediation verification passed.');
     await page.getByRole('button', { name: 'Save Reassessment' }).click();
     await expect(page.getByText('20 → 3 (-85%)')).toBeVisible();
+  });
+
+  test('runs multi-role enterprise lifecycle across Admin, FacilityManager, RiskEngineer, MaintenanceEngineer, and Management', async ({ page }) => {
+    test.setTimeout(90_000);
+    const suffix = Date.now().toString().slice(-5);
+    const facName = `Chakan Plant ${suffix}`;
+    const tplName = `Deluge Survey ${suffix}`;
+    const annTitle = `Campaign ${suffix}`;
+    const assetName = `Main Deluge Pump ${suffix}`;
+    const findingTitle = `Pump Relief Valve Drift ${suffix}`;
+    const actionATitle = `Isolate Header ${suffix}`;
+    const actionBTitle = `Calibrate Valve ${suffix}`;
+
+    // 1. Administrator creates facility, custom inspection template, announcement, and assigns Facility Manager
+    await login(page, 'admin@apexindustrial.demo');
+    await page.goto('/facilities');
+    await page.getByRole('button', { name: 'Register Facility' }).click();
+    await page.getByLabel('Facility Name *').fill(facName);
+    await page.getByLabel('Address Line *').fill('Sector 7, Chakan MIDC');
+    await page.getByLabel('City *').fill('Pune');
+    await page.getByLabel('State / Province *').fill('Maharashtra');
+    await page.getByLabel('Postal Code *').fill('410501');
+    await page.getByRole('button', { name: 'Create Facility' }).click();
+    await expect(page.getByText(facName)).toBeVisible();
+    await page.getByRole('link', { name: facName }).click();
+    await expect(page.getByRole('heading', { name: facName })).toBeVisible();
+    const facId = page.url().split('/').pop()!;
+
+    await page.goto('/administration');
+    await page.getByRole('tab', { name: 'Inspection Templates' }).click();
+    await page.getByRole('button', { name: 'Create Template' }).click();
+    await page.getByLabel('Template Name *').fill(tplName);
+    await page.getByLabel('Criterion 1 prompt').fill('Verify deluge relief valve setpoint matches hydraulic placard.');
+    await page.getByRole('button', { name: 'Save Template' }).click();
+    await expect(page.getByText(tplName)).toBeVisible();
+
+    await page.getByRole('tab', { name: 'Announcements' }).click();
+    await page.getByLabel('Announcement Title *').fill(annTitle);
+    await page.getByLabel('Message *').fill('Complete Chakan fire pump baseline verification.');
+    await page.getByRole('button', { name: 'Send Organization Announcement' }).click();
+    await expect(page.getByText(/Announcement delivered to/)).toBeVisible();
+
+    await page.getByRole('tab', { name: 'Users & Roles' }).click();
+    const managerRow = page.locator('table.data-table tbody tr', { hasText: 'manager@apexindustrial.demo' });
+    await managerRow.getByRole('button', { name: 'Edit' }).click();
+    await page.getByLabel(new RegExp(facName)).check();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByText('User updated')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+
+    // 2. Facility Manager sees announcement notification & registers asset
+    await login(page, 'manager@apexindustrial.demo');
+    await page.getByRole('button', { name: /Notifications/ }).click();
+    await expect(page.getByText(annTitle)).toBeVisible();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await page.goto('/assets');
+    await page.getByRole('button', { name: 'Register Asset' }).click();
+    await page.getByLabel('Facility *').selectOption(facId);
+    await page.getByLabel('Asset Name *').fill(assetName);
+    await page.getByRole('button', { name: 'Create Asset' }).click();
+    await page.getByLabel('Filter by facility').selectOption(facId);
+    await expect(page.getByText(assetName)).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+
+    // 3. Risk Engineer conducts recurring inspection with custom template, logs risk, creates dependent CAPAs
+    await login(page, 'engineer@apexindustrial.demo');
+    await page.goto('/inspections');
+    await page.getByRole('button', { name: 'New Inspection' }).click();
+    await page.getByLabel('Facility *').selectOption(facId);
+    await page.getByLabel('Inspection Title *').fill(`Pump Survey ${suffix}`);
+    await page.getByLabel('Checklist Template').selectOption({ label: `${tplName} (1 items)` });
+    await page.getByLabel('Recurrence Schedule').selectOption('90');
+    await page.getByRole('button', { name: 'Create Inspection' }).click();
+    await expect(page.getByText('Every 90 days')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Start Inspection' }).click();
+    await page.getByLabel('Response for item 1').selectOption('Fail');
+    await page.getByLabel('Observation notes for item 1').fill('Relief valve opened 2 bar early.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Log Risk' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Log Risk' }).click();
+    await page.getByLabel('Finding Title *').fill(findingTitle);
+    await page.getByLabel('Likelihood (1–5)').selectOption('4');
+    await page.getByLabel('Severity (1–5)').selectOption('5');
+    await page.getByLabel('Recommended Corrective Action *').fill('Isolate header and recalibrate relief valve.');
+    await page.getByRole('button', { name: 'Record Finding' }).click();
+    await expect(page.getByText(findingTitle)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Submit for Review' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await page.getByRole('button', { name: 'Begin Review' }).click();
+    await page.getByRole('button', { name: 'Approve Inspection' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByRole('link', { name: 'Open Scheduled Draft' })).toBeVisible();
+
+    await page.getByRole('link', { name: findingTitle }).click();
+    await expect(page.getByText('Critical · 20/25')).toBeVisible();
+
+    // Action A (prerequisite)
+    await page.getByRole('button', { name: 'Create Corrective Action' }).click();
+    await page.getByLabel('Title *', { exact: true }).fill(actionATitle);
+    await page.getByLabel('Assign To (optional)').selectOption({ label: 'Karthik Reddy (MaintenanceEngineer)' });
+    await page.getByRole('button', { name: 'Create Action' }).click();
+    await expect(page).toHaveURL(/\/actions\//);
+    const actionAUrl = page.url();
+    await page.getByRole('link', { name: /RSK-/ }).click();
+
+    // Action B depends on Action A
+    await page.getByRole('button', { name: 'Create Corrective Action' }).click();
+    await page.getByLabel('Title *', { exact: true }).fill(actionBTitle);
+    await page.getByLabel('Assign To (optional)').selectOption({ label: 'Karthik Reddy (MaintenanceEngineer)' });
+    const depOptionVal = await page.getByLabel(/Prerequisite Action/).locator('option', { hasText: actionATitle }).getAttribute('value');
+    expect(depOptionVal).toBeTruthy();
+    await page.getByLabel(/Prerequisite Action/).selectOption(depOptionVal!);
+    await page.getByRole('button', { name: 'Create Action' }).click();
+    await expect(page.getByText('Verification blocked until prerequisite action')).toBeVisible();
+    const actionBUrl = page.url();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+
+    // 4. Maintenance Engineer sees notifications & submits both actions
+    await login(page, 'maintenance@apexindustrial.demo');
+    await expect(page.getByRole('button', { name: /Notifications \(\d+ unread\)/ })).toBeVisible();
+    for (const url of [actionAUrl, actionBUrl]) {
+      await page.goto(url);
+      await page.getByRole('button', { name: 'Start Work' }).click();
+      await page.getByRole('button', { name: 'Submit for Verification' }).click();
+      await page.getByLabel('Completion Evidence Notes *').fill('Field work completed.');
+      await page.getByRole('button', { name: 'Confirm' }).click();
+      await expect(page.getByText('Pending Verification', { exact: true }).first()).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Sign out' }).click();
+
+    // 5. Risk Engineer sees B blocked, verifies A then B, and reassesses residual risk
+    await login(page, 'engineer@apexindustrial.demo');
+    await page.goto(actionBUrl);
+    await expect(page.getByText('Verification blocked until prerequisite action')).toBeVisible();
+    await page.goto(actionAUrl);
+    await page.getByRole('button', { name: 'Verify & Complete' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText('Completed', { exact: true }).first()).toBeVisible();
+
+    await page.goto(actionBUrl);
+    await expect(page.getByText('Verification blocked until prerequisite action')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Verify & Complete' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText('Completed', { exact: true }).first()).toBeVisible();
+
+    await page.getByRole('link', { name: /RSK-/ }).click();
+    await page.getByRole('button', { name: 'Reassess Risk' }).click();
+    await page.getByLabel('Likelihood (1–5)').selectOption('1');
+    await page.getByLabel('Severity (1–5)').selectOption('3');
+    await page.getByLabel('Rationale *').fill('Multi-role remediation verified.');
+    await page.getByRole('button', { name: 'Save Reassessment' }).click();
+    await expect(page.getByText('20 → 3 (-85%)')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+
+    // 6. Management reviews analytics rankings & downloads Historical Comparison CSV
+    await login(page, 'executive@apexindustrial.demo');
+    await page.goto('/analytics');
+    await expect(page.getByRole('heading', { name: 'Facility Risk Rankings' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Facility risk rankings' }).getByRole('link', { name: facName })).toBeVisible();
+    await page.goto('/reports');
+    const csvCard = page.locator('.panel', { hasText: 'Historical Comparison Export (CSV)' });
+    const [csvDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      csvCard.getByRole('button', { name: 'Download CSV' }).click(),
+    ]);
+    expect(csvDownload.suggestedFilename()).toContain('.csv');
   });
 });

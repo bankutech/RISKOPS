@@ -247,6 +247,8 @@ export interface InspectionSummaryDto {
   itemCount: number;
   failedItemCount: number;
   findingsCount: number;
+  recurrenceIntervalDays?: number | null;
+  nextScheduledDate?: string | null;
 }
 
 export interface InspectionItemDto {
@@ -290,6 +292,11 @@ export interface InspectionDetailDto {
   rowVersion: string;
   createdAt: string;
   updatedAt?: string | null;
+  templateId?: string | null;
+  templateName?: string | null;
+  recurrenceIntervalDays?: number | null;
+  nextScheduledDate?: string | null;
+  spawnedNextInspectionId?: string | null;
 }
 
 export interface RiskFindingSummaryDto {
@@ -388,6 +395,9 @@ export interface CorrectiveActionSummaryDto {
   escalationLevel: number;
   completedAt?: string | null;
   createdAt: string;
+  dependsOnActionId?: string | null;
+  dependsOnActionCode?: string | null;
+  dependsOnActionStatus?: CorrectiveActionStatus | null;
 }
 
 export interface ActionCommentDto {
@@ -452,6 +462,11 @@ export interface CorrectiveActionDetailDto {
   rowVersion: string;
   createdAt: string;
   updatedAt?: string | null;
+  dependsOnActionId?: string | null;
+  dependsOnActionCode?: string | null;
+  dependsOnActionTitle?: string | null;
+  dependsOnActionStatus?: CorrectiveActionStatus | null;
+  isBlockedByDependency?: boolean;
 }
 
 export interface AttachmentDto {
@@ -558,4 +573,124 @@ export interface ReportMetadataDto {
   description: string;
   format: string;
   requiresFacilitySelection: boolean;
+}
+
+// Notifications
+export type NotificationType =
+  | 'InspectionAssigned'
+  | 'InspectionSubmitted'
+  | 'InspectionReviewed'
+  | 'ActionAssigned'
+  | 'ActionSubmitted'
+  | 'ActionVerified'
+  | 'ActionReopened'
+  | 'ActionEscalated'
+  | 'Announcement';
+
+export type NotificationSeverity = 'Info' | 'Warning' | 'Critical';
+
+export interface NotificationDto {
+  id: string;
+  type: NotificationType;
+  severity: NotificationSeverity;
+  title: string;
+  message: string;
+  linkUrl?: string | null;
+  isRead: boolean;
+  readAt?: string | null;
+  createdAt: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationDto[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+  unreadCount: number;
+}
+
+export interface UnreadCountResponse {
+  unreadCount: number;
+}
+
+export interface NotificationPreferenceDto {
+  inspectionAssignmentsEnabled: boolean;
+  actionAssignmentsEnabled: boolean;
+  escalationAlertsEnabled: boolean;
+  announcementsEnabled: boolean;
+  updatedAt?: string | null;
+}
+
+// Custom Inspection Templates
+export interface InspectionTemplateItemDto {
+  id: string;
+  category: RiskCategory;
+  prompt: string;
+  sortOrder: number;
+}
+
+export interface InspectionTemplateDto {
+  id: string;
+  name: string;
+  inspectionType: InspectionType;
+  description?: string | null;
+  isActive: boolean;
+  usageCount: number;
+  items: InspectionTemplateItemDto[];
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+// Escalation Policy
+export interface EscalationPolicyDto {
+  tier1MaxDays: number;
+  tier2MaxDays: number;
+  reminderLeadDays: number;
+  notes?: string | null;
+  updatedAt?: string | null;
+}
+
+// Advanced Risk Intelligence
+export interface FacilityRiskRankingDto {
+  rank: number;
+  facilityId: string;
+  facilityCode: string;
+  facilityName: string;
+  type: FacilityType;
+  weightedRiskIndex: number;
+  openFindings: number;
+  criticalFindings: number;
+  highFindings: number;
+  overdueActions: number;
+  averageRiskScore: number;
+}
+
+export interface ReassessmentRecommendationDto {
+  riskFindingId: string;
+  findingCode: string;
+  facilityId: string;
+  facilityCode: string;
+  facilityName: string;
+  title: string;
+  currentLevel: RiskLevel;
+  currentScore: number;
+  lastAssessedAt?: string | null;
+  daysSinceAssessment: number;
+  reason: string;
+}
+
+export interface RiskIntelligenceDto {
+  inspectionCompletionRatePct: number;
+  capaOnTimeClosureRatePct: number;
+  averageScoreReductionPct: number;
+  reassessedFindingsCount: number;
+  overdueMaintenanceAssetsCount: number;
+  upcomingScheduledInspectionsCount: number;
+  escalationPolicy: EscalationPolicyDto;
+  facilityRankings: FacilityRiskRankingDto[];
+  reassessmentRecommendations: ReassessmentRecommendationDto[];
+  indexDisclaimer: string;
 }

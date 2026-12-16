@@ -20,6 +20,7 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import type { RoleName } from '../types/api';
 import { roleDisplayName } from '../utils/format';
+import { NotificationCenter } from './NotificationCenter';
 import { useToast } from './ToastContext';
 import { ModalDialog } from './UiPrimitives';
 
@@ -64,6 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const renderSidebarContent = (showClose: boolean) => (
     <aside className="sidebar" aria-label="Primary navigation">
+      <div className="sidebar-sticky">
       <div className="sidebar-brand">
         <span className="brand-mark" aria-hidden="true">RO</span>
         <div className="brand-text" style={{ flex: 1, minWidth: 0 }}>
@@ -120,6 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="sidebar-footer">
         Independent portfolio project. Not affiliated with FM. Risk scores do not predict financial losses.
+      </div>
       </div>
     </aside>
   );
@@ -199,6 +202,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="user-name">{user?.fullName}</span>
                 <span className="user-role">{user?.roles.map(roleDisplayName).join(', ')}</span>
               </div>
+              <NotificationCenter />
               <button
                 type="button"
                 className="btn btn-sm"

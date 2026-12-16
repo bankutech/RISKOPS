@@ -38,6 +38,11 @@ public interface IRiskOpsDbContext
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
     DbSet<IdempotencyRecord> IdempotencyRecords { get; }
+    DbSet<Notification> Notifications { get; }
+    DbSet<NotificationPreference> NotificationPreferences { get; }
+    DbSet<InspectionTemplate> InspectionTemplates { get; }
+    DbSet<InspectionTemplateItem> InspectionTemplateItems { get; }
+    DbSet<EscalationPolicy> EscalationPolicies { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }
@@ -102,6 +107,44 @@ public interface IReportService
     Task<byte[]> GenerateInspectionReportPdfAsync(Guid inspectionId, CancellationToken cancellationToken = default);
     Task<byte[]> GenerateCorrectiveActionsReportPdfAsync(Guid? facilityId, bool overdueOnly, DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
     Task<byte[]> GenerateExecutiveSummaryPdfAsync(DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
+    Task<byte[]> GenerateAssetMaintenanceReportPdfAsync(Guid? facilityId, bool overdueOnly, DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
+    Task<byte[]> GenerateHistoricalComparisonPdfAsync(Guid? facilityId, int windowDays, CancellationToken cancellationToken = default);
+    Task<string> GenerateHistoricalComparisonCsvAsync(Guid? facilityId, int windowDays, CancellationToken cancellationToken = default);
+}
+
+public interface INotificationService
+{
+    Task NotifyUsersAsync(
+        Guid organizationId,
+        IEnumerable<Guid> recipientUserIds,
+        NotificationType type,
+        NotificationSeverity severity,
+        string title,
+        string message,
+        string? linkUrl = null,
+        Guid? createdByUserId = null,
+        CancellationToken cancellationToken = default);
+
+    Task NotifyRoleMembersAsync(
+        Guid organizationId,
+        IEnumerable<string> roleNames,
+        NotificationType type,
+        NotificationSeverity severity,
+        string title,
+        string message,
+        string? linkUrl = null,
+        Guid? excludeUserId = null,
+        Guid? createdByUserId = null,
+        CancellationToken cancellationToken = default);
+
+    Task<int> BroadcastAnnouncementAsync(
+        Guid organizationId,
+        Guid senderUserId,
+        string title,
+        string message,
+        NotificationSeverity severity,
+        string? linkUrl = null,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IFacilityAccessService

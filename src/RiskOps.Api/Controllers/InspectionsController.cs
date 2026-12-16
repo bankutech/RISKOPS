@@ -24,19 +24,168 @@ public sealed class InspectionsController : ControllerBase
     private readonly IFacilityAccessService _facilityAccess;
     private readonly IUserDirectoryService _userDirectory;
     private readonly IAuditService _audit;
+    private readonly INotificationService _notifications;
 
     public InspectionsController(
         RiskOpsDbContext db,
         ICurrentUserService currentUser,
         IFacilityAccessService facilityAccess,
         IUserDirectoryService userDirectory,
-        IAuditService audit)
+        IAuditService audit,
+        INotificationService notifications)
     {
         _db = db;
         _currentUser = currentUser;
         _facilityAccess = facilityAccess;
         _userDirectory = userDirectory;
         _audit = audit;
+        _notifications = notifications;
+    }
+
+    // --- Custom Inspection Templates ---
+    [HttpGet("templates")]
+    public async Task<ActionResult<IReadOnlyList<InspectionTemplateDto>>> GetTemplates(
+        [FromQuery] bool activeOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _db.InspectionTemplates.AsNoTracking().Include(t => t.Items).AsQueryable();
+        if (activeOnly) query = query.Where(t => t.IsActive);
+
+        var templates = await query.OrderBy(t => t.Name).ToListAsync(cancellationToken);
+        var templateIds = templates.Select(t => t.Id).ToList();
+        var usageCounts = await _db.Inspections.AsNoTracking()
+            .Where(i => i.TemplateId.HasValue && templateIds.Contains(i.TemplateId.Value))
+            .GroupBy(i => i.TemplateId!.Value)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+
+        return Ok(templates.Select(MapTemplateDto).ToList());
+
+        InspectionTemplateDto MapTemplateDto(InspectionTemplate t) => new(
+            t.Id, t.Name, t.InspectionType, t.Description, t.IsActive,
+            usageCounts.GetValueOrDefault(t.Id),
+            t.Items.OrderBy(ii => ii.SortOrder).Select(ii => new InspectionTemplateItemDto(ii.Id, ii.Category, ii.Prompt, ii.SortOrder)).ToList(),
+            t.CreatedAt, t.UpdatedAt);
+    }
+
+    [HttpPost("templates")]
+    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer}")]
+    public async Task<ActionResult<InspectionTemplateDto>> CreateTemplate(
+        [FromBody] UpsertInspectionTemplateRequest request,
+        [FromServices] IValidator<UpsertInspectionTemplateRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        await validator.ValidateAndThrowAsync(request, cancellationToken);
+        var trimmedName = request.Name.Trim();
+        if (await _db.InspectionTemplates.AnyAsync(t => t.Name == trimmedName, cancellationToken))
+            throw new ConflictException($"An inspection template named '{trimmedName}' already exists.", "duplicate_template_name");
+
+        var template = new InspectionTemplate
+        {
+            OrganizationId = _currentUser.OrganizationId,
+            Name = trimmedName,
+            InspectionType = request.InspectionType,
+            Description = request.Description?.Trim(),
+            IsActive = request.IsActive
+        };
+
+        for (var i = 0; i < request.Items.Count; i++)
+        {
+            var item = request.Items[i];
+            template.Items.Add(new InspectionTemplateItem
+            {
+                OrganizationId = _currentUser.OrganizationId,
+                Category = item.Category,
+                Prompt = item.Prompt.Trim(),
+                SortOrder = item.SortOrder > 0 ? item.SortOrder : i + 1
+            });
+        }
+
+        _db.InspectionTemplates.Add(template);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await _audit.LogAsync("InspectionTemplate.Created", nameof(InspectionTemplate), template.Id.ToString(),
+            newValue: new { template.Name, template.InspectionType, itemCount = template.Items.Count },
+            cancellationToken: cancellationToken);
+
+        return Ok(new InspectionTemplateDto(
+            template.Id, template.Name, template.InspectionType, template.Description, template.IsActive, 0,
+            template.Items.OrderBy(ii => ii.SortOrder).Select(ii => new InspectionTemplateItemDto(ii.Id, ii.Category, ii.Prompt, ii.SortOrder)).ToList(),
+            template.CreatedAt, template.UpdatedAt));
+    }
+
+    [HttpPut("templates/{templateId:guid}")]
+    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer}")]
+    public async Task<ActionResult<InspectionTemplateDto>> UpdateTemplate(
+        Guid templateId,
+        [FromBody] UpsertInspectionTemplateRequest request,
+        [FromServices] IValidator<UpsertInspectionTemplateRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        await validator.ValidateAndThrowAsync(request, cancellationToken);
+        var template = await _db.InspectionTemplates.Include(t => t.Items)
+            .FirstOrDefaultAsync(t => t.Id == templateId, cancellationToken)
+            ?? throw new NotFoundException("InspectionTemplate", templateId);
+
+        var trimmedName = request.Name.Trim();
+        if (await _db.InspectionTemplates.AnyAsync(t => t.Id != templateId && t.Name == trimmedName, cancellationToken))
+            throw new ConflictException($"Another template named '{trimmedName}' already exists.", "duplicate_template_name");
+
+        template.Name = trimmedName;
+        template.InspectionType = request.InspectionType;
+        template.Description = request.Description?.Trim();
+        template.IsActive = request.IsActive;
+
+        _db.InspectionTemplateItems.RemoveRange(template.Items);
+        var newItems = new List<InspectionTemplateItem>();
+        for (var i = 0; i < request.Items.Count; i++)
+        {
+            var item = request.Items[i];
+            newItems.Add(new InspectionTemplateItem
+            {
+                OrganizationId = _currentUser.OrganizationId,
+                TemplateId = template.Id,
+                Category = item.Category,
+                Prompt = item.Prompt.Trim(),
+                SortOrder = item.SortOrder > 0 ? item.SortOrder : i + 1
+            });
+        }
+        _db.InspectionTemplateItems.AddRange(newItems);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var usage = await _db.Inspections.CountAsync(i => i.TemplateId == template.Id, cancellationToken);
+        await _audit.LogAsync("InspectionTemplate.Updated", nameof(InspectionTemplate), template.Id.ToString(),
+            newValue: new { template.Name, template.InspectionType, template.IsActive, itemCount = newItems.Count },
+            cancellationToken: cancellationToken);
+
+        return Ok(new InspectionTemplateDto(
+            template.Id, template.Name, template.InspectionType, template.Description, template.IsActive, usage,
+            newItems.OrderBy(ii => ii.SortOrder).Select(ii => new InspectionTemplateItemDto(ii.Id, ii.Category, ii.Prompt, ii.SortOrder)).ToList(),
+            template.CreatedAt, template.UpdatedAt));
+    }
+
+    [HttpDelete("templates/{templateId:guid}")]
+    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer}")]
+    public async Task<IActionResult> DeleteTemplate(Guid templateId, CancellationToken cancellationToken)
+    {
+        var template = await _db.InspectionTemplates.FirstOrDefaultAsync(t => t.Id == templateId, cancellationToken)
+            ?? throw new NotFoundException("InspectionTemplate", templateId);
+
+        var inUse = await _db.Inspections.AnyAsync(i => i.TemplateId == templateId, cancellationToken);
+        if (inUse)
+        {
+            template.IsActive = false;
+            await _db.SaveChangesAsync(cancellationToken);
+            await _audit.LogAsync("InspectionTemplate.Deactivated", nameof(InspectionTemplate), templateId.ToString(),
+                metadata: new { reason = "Referenced by existing inspections" }, cancellationToken: cancellationToken);
+            return NoContent();
+        }
+
+        _db.InspectionTemplates.Remove(template);
+        await _db.SaveChangesAsync(cancellationToken);
+        await _audit.LogAsync("InspectionTemplate.Deleted", nameof(InspectionTemplate), templateId.ToString(),
+            previousValue: new { template.Name }, cancellationToken: cancellationToken);
+        return NoContent();
     }
 
     [HttpGet]
@@ -108,7 +257,9 @@ public sealed class InspectionsController : ControllerBase
                 AssetCount = i.InspectionAssets.Count,
                 ItemCount = i.Items.Count,
                 FailedItemCount = i.Items.Count(ii => ii.Response == InspectionItemResponse.Fail),
-                FindingsCount = i.RiskFindings.Count
+                FindingsCount = i.RiskFindings.Count,
+                i.RecurrenceIntervalDays,
+                i.NextScheduledDate
             })
             .ToListAsync(cancellationToken);
 
@@ -122,7 +273,8 @@ public sealed class InspectionsController : ControllerBase
             users.GetValueOrDefault(i.LeadInspectorId)?.FullName ?? "Unknown",
             i.ReviewedById, i.ReviewedById.HasValue ? users.GetValueOrDefault(i.ReviewedById.Value)?.FullName : null,
             i.ScheduledDate, i.StartedAt, i.SubmittedAt, i.ApprovedAt,
-            i.AssetCount, i.ItemCount, i.FailedItemCount, i.FindingsCount)).ToList();
+            i.AssetCount, i.ItemCount, i.FailedItemCount, i.FindingsCount,
+            i.RecurrenceIntervalDays, i.NextScheduledDate)).ToList();
 
         return Ok(new PagedResult<InspectionSummaryDto>(items, pageQuery.Page, pageQuery.PageSize, total));
     }
@@ -161,6 +313,11 @@ public sealed class InspectionsController : ControllerBase
         if (!await _userDirectory.UserExistsInOrganizationAsync(leadId, _currentUser.OrganizationId, cancellationToken))
             throw new ValidationDomainException("Lead inspector not found in your organization.");
 
+        var scheduledUtc = request.ScheduledDate.ToUniversalTime();
+        DateTime? nextScheduledUtc = request.RecurrenceIntervalDays.HasValue
+            ? CorrectiveActionWorkflow.CalculateNextScheduledDate(scheduledUtc, request.RecurrenceIntervalDays.Value)
+            : null;
+
         var inspection = new Inspection
         {
             OrganizationId = _currentUser.OrganizationId,
@@ -170,8 +327,11 @@ public sealed class InspectionsController : ControllerBase
             Title = request.Title.Trim(),
             Type = request.Type,
             Status = InspectionStatus.Draft,
-            ScheduledDate = request.ScheduledDate.ToUniversalTime(),
-            ScopeSummary = request.ScopeSummary?.Trim()
+            ScheduledDate = scheduledUtc,
+            ScopeSummary = request.ScopeSummary?.Trim(),
+            TemplateId = request.TemplateId,
+            RecurrenceIntervalDays = request.RecurrenceIntervalDays,
+            NextScheduledDate = nextScheduledUtc
         };
 
         if (request.AssetIds is { Count: > 0 })
@@ -195,7 +355,26 @@ public sealed class InspectionsController : ControllerBase
             }
         }
 
-        if (request.PopulateDefaultChecklist)
+        if (request.TemplateId.HasValue)
+        {
+            var customTemplate = await _db.InspectionTemplates.AsNoTracking()
+                .Include(t => t.Items)
+                .FirstOrDefaultAsync(t => t.Id == request.TemplateId.Value && t.IsActive, cancellationToken)
+                ?? throw new ValidationDomainException("Selected inspection template was not found or is inactive.");
+
+            foreach (var item in customTemplate.Items.OrderBy(ii => ii.SortOrder))
+            {
+                inspection.Items.Add(new InspectionItem
+                {
+                    OrganizationId = _currentUser.OrganizationId,
+                    Category = item.Category,
+                    Prompt = item.Prompt,
+                    Response = InspectionItemResponse.Pending,
+                    SortOrder = item.SortOrder
+                });
+            }
+        }
+        else if (request.PopulateDefaultChecklist)
         {
             var template = DefaultChecklistTemplates.GetTemplate(request.Type);
             for (var i = 0; i < template.Count; i++)
@@ -220,8 +399,18 @@ public sealed class InspectionsController : ControllerBase
 
         await _audit.LogAsync("Inspection.Created", nameof(Inspection), inspection.Id.ToString(),
             facilityId: inspection.FacilityId,
-            newValue: new { inspection.InspectionNumber, inspection.Title, inspection.Type, inspection.Status },
+            newValue: new { inspection.InspectionNumber, inspection.Title, inspection.Type, inspection.Status, inspection.TemplateId, inspection.RecurrenceIntervalDays },
             cancellationToken: cancellationToken);
+
+        if (leadId != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [leadId],
+                NotificationType.InspectionAssigned, NotificationSeverity.Info,
+                $"Inspection Assigned: {inspection.InspectionNumber}",
+                $"You were assigned as lead inspector for '{inspection.Title}' scheduled {inspection.ScheduledDate:yyyy-MM-dd}.",
+                $"/inspections/{inspection.Id}", _currentUser.UserId, cancellationToken);
+        }
 
         var dto = await LoadDetailAsync(inspection.Id, cancellationToken);
         await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
@@ -262,6 +451,10 @@ public sealed class InspectionsController : ControllerBase
         inspection.LeadInspectorId = request.LeadInspectorId;
         inspection.ScopeSummary = request.ScopeSummary?.Trim();
         inspection.SummaryNotes = request.SummaryNotes?.Trim();
+        inspection.RecurrenceIntervalDays = request.RecurrenceIntervalDays;
+        inspection.NextScheduledDate = request.RecurrenceIntervalDays.HasValue
+            ? CorrectiveActionWorkflow.CalculateNextScheduledDate(inspection.ScheduledDate, request.RecurrenceIntervalDays.Value)
+            : null;
 
         if (request.AssetIds is not null)
         {
@@ -454,6 +647,13 @@ public sealed class InspectionsController : ControllerBase
             facilityId: inspection.FacilityId, previousValue: new { status = prev }, newValue: new { status = inspection.Status },
             cancellationToken: cancellationToken);
 
+        await _notifications.NotifyRoleMembersAsync(
+            _currentUser.OrganizationId, [RoleNames.Administrator, RoleNames.RiskEngineer],
+            NotificationType.InspectionSubmitted, NotificationSeverity.Info,
+            $"Inspection Submitted: {inspection.InspectionNumber}",
+            $"'{inspection.Title}' was submitted and is awaiting engineering review.",
+            $"/inspections/{inspection.Id}", excludeUserId: _currentUser.UserId, createdByUserId: _currentUser.UserId, cancellationToken);
+
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
 
@@ -506,6 +706,16 @@ public sealed class InspectionsController : ControllerBase
             newValue: new { status = inspection.Status, reviewNotes = inspection.ReviewNotes },
             cancellationToken: cancellationToken);
 
+        if (inspection.LeadInspectorId != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [inspection.LeadInspectorId],
+                NotificationType.InspectionReviewed, NotificationSeverity.Warning,
+                $"Inspection Returned: {inspection.InspectionNumber}",
+                $"'{inspection.Title}' was returned for rework: {inspection.ReviewNotes}",
+                $"/inspections/{inspection.Id}", _currentUser.UserId, cancellationToken);
+        }
+
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
 
@@ -516,7 +726,10 @@ public sealed class InspectionsController : ControllerBase
         [FromBody] InspectionReviewRequest? request,
         CancellationToken cancellationToken)
     {
-        var inspection = await _db.Inspections.FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
+        var inspection = await _db.Inspections
+            .Include(i => i.InspectionAssets)
+            .Include(i => i.Items)
+            .FirstOrDefaultAsync(i => i.Id == id, cancellationToken)
             ?? throw new NotFoundException("Inspection", id);
         await _facilityAccess.EnsureFacilityAccessAsync(inspection.FacilityId, cancellationToken);
 
@@ -529,11 +742,88 @@ public sealed class InspectionsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(request?.ReviewNotes))
             inspection.ReviewNotes = request.ReviewNotes.Trim();
 
+        // Automatically schedule the next Draft occurrence once for recurring inspections.
+        Inspection? spawnedNext = null;
+        if (inspection.RecurrenceIntervalDays.HasValue && inspection.SpawnedNextInspectionId is null)
+        {
+            var nextDate = CorrectiveActionWorkflow.CalculateNextScheduledDate(inspection.ScheduledDate, inspection.RecurrenceIntervalDays.Value);
+            spawnedNext = new Inspection
+            {
+                OrganizationId = _currentUser.OrganizationId,
+                InspectionNumber = string.Empty,
+                FacilityId = inspection.FacilityId,
+                LeadInspectorId = inspection.LeadInspectorId,
+                Title = inspection.Title,
+                Type = inspection.Type,
+                Status = InspectionStatus.Draft,
+                ScheduledDate = nextDate,
+                ScopeSummary = inspection.ScopeSummary,
+                TemplateId = inspection.TemplateId,
+                RecurrenceIntervalDays = inspection.RecurrenceIntervalDays,
+                NextScheduledDate = nextDate.AddDays(inspection.RecurrenceIntervalDays.Value)
+            };
+
+            foreach (var ia in inspection.InspectionAssets)
+            {
+                spawnedNext.InspectionAssets.Add(new InspectionAsset
+                {
+                    OrganizationId = _currentUser.OrganizationId,
+                    AssetId = ia.AssetId
+                });
+            }
+            foreach (var item in inspection.Items.OrderBy(ii => ii.SortOrder))
+            {
+                spawnedNext.Items.Add(new InspectionItem
+                {
+                    OrganizationId = _currentUser.OrganizationId,
+                    AssetId = item.AssetId,
+                    Category = item.Category,
+                    Prompt = item.Prompt,
+                    Response = InspectionItemResponse.Pending,
+                    SortOrder = item.SortOrder
+                });
+            }
+
+            _db.Inspections.Add(spawnedNext);
+            await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+                _db,
+                ct => CodeAndConcurrencyHelper.NextInspectionNumberAsync(_db, _currentUser.OrganizationId, nextDate.Year, ct),
+                nextNum => spawnedNext.InspectionNumber = nextNum,
+                cancellationToken);
+
+            inspection.SpawnedNextInspectionId = spawnedNext.Id;
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
         await _audit.LogAsync("Inspection.Approved", nameof(Inspection), id.ToString(),
             facilityId: inspection.FacilityId, previousValue: new { status = prev },
-            newValue: new { status = inspection.Status, reviewNotes = inspection.ReviewNotes },
+            newValue: new { status = inspection.Status, reviewNotes = inspection.ReviewNotes, spawnedNextInspectionId = spawnedNext?.Id },
             cancellationToken: cancellationToken);
+
+        if (spawnedNext is not null)
+        {
+            await _audit.LogAsync("Inspection.RecurrenceScheduled", nameof(Inspection), spawnedNext.Id.ToString(),
+                facilityId: spawnedNext.FacilityId,
+                newValue: new { spawnedNext.InspectionNumber, spawnedNext.ScheduledDate, sourceInspectionId = inspection.Id },
+                cancellationToken: cancellationToken);
+
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [spawnedNext.LeadInspectorId],
+                NotificationType.InspectionAssigned, NotificationSeverity.Info,
+                $"Recurring Inspection Scheduled: {spawnedNext.InspectionNumber}",
+                $"Next cycle of '{spawnedNext.Title}' is scheduled as Draft for {spawnedNext.ScheduledDate:yyyy-MM-dd}.",
+                $"/inspections/{spawnedNext.Id}", _currentUser.UserId, cancellationToken);
+        }
+
+        if (inspection.LeadInspectorId != _currentUser.UserId)
+        {
+            await _notifications.NotifyUsersAsync(
+                _currentUser.OrganizationId, [inspection.LeadInspectorId],
+                NotificationType.InspectionReviewed, NotificationSeverity.Info,
+                $"Inspection Approved: {inspection.InspectionNumber}",
+                $"'{inspection.Title}' has been reviewed and approved.",
+                $"/inspections/{inspection.Id}", _currentUser.UserId, cancellationToken);
+        }
 
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
@@ -543,6 +833,7 @@ public sealed class InspectionsController : ControllerBase
         var inspection = await _db.Inspections.AsNoTracking()
             .AsSplitQuery()
             .Include(i => i.Facility)
+            .Include(i => i.Template)
             .Include(i => i.InspectionAssets).ThenInclude(ia => ia.Asset)
             .Include(i => i.Items).ThenInclude(ii => ii.Asset)
             .Include(i => i.RiskFindings).ThenInclude(r => r.CorrectiveActions)
@@ -590,6 +881,11 @@ public sealed class InspectionsController : ControllerBase
             InspectionWorkflow.GetAllowedNextStates(inspection.Status),
             CodeAndConcurrencyHelper.EncodeRowVersion(inspection.RowVersion),
             inspection.CreatedAt,
-            inspection.UpdatedAt);
+            inspection.UpdatedAt,
+            inspection.TemplateId,
+            inspection.Template?.Name,
+            inspection.RecurrenceIntervalDays,
+            inspection.NextScheduledDate,
+            inspection.SpawnedNextInspectionId);
     }
 }

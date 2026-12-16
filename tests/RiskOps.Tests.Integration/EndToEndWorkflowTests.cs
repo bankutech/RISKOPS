@@ -722,4 +722,210 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Notifications_PreferencesAndAnnouncements_EnforceTenantAndRoleIsolation()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        var (maintClient, _) = await LoginAsync("maintenance@apexindustrial.demo");
+        var (meridianClient, _) = await LoginAsync("admin@meridianlogistics.demo");
+        using var _1 = adminClient;
+        using var _2 = engClient;
+        using var _3 = maintClient;
+        using var _4 = meridianClient;
+
+        // Non-admin cannot broadcast org announcements
+        var forbidden = await engClient.PostAsJsonAsync("/api/v1/notifications/announcements",
+            new BroadcastAnnouncementRequest("Unauthorized", "Should fail", NotificationSeverity.Info, "/"));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        // Rejects external / protocol-relative linkUrl (open-redirect hardening)
+        var badLink = await adminClient.PostAsJsonAsync("/api/v1/notifications/announcements",
+            new BroadcastAnnouncementRequest("Bad Link", "Unsafe URL", NotificationSeverity.Info, "https://evil.example"));
+        Assert.Equal(HttpStatusCode.BadRequest, badLink.StatusCode);
+
+        // Maintenance engineer opts out of announcements
+        var prefResp = await maintClient.PutAsJsonAsync("/api/v1/notifications/preferences",
+            new UpdateNotificationPreferenceRequest(true, true, true, false));
+        Assert.Equal(HttpStatusCode.OK, prefResp.StatusCode);
+
+        // Admin broadcasts announcement
+        var title = $"Monsoon Drill {Guid.NewGuid():N}"[..28];
+        var broadcastResp = await adminClient.PostAsJsonAsync("/api/v1/notifications/announcements",
+            new BroadcastAnnouncementRequest(title, "Prepare flood barriers.", NotificationSeverity.Warning, "/inspections"));
+        Assert.Equal(HttpStatusCode.OK, broadcastResp.StatusCode);
+
+        var engNotifs = await engClient.GetFromJsonAsync<NotificationListResponse>("/api/v1/notifications?pageSize=20", JsonOpts);
+        Assert.NotNull(engNotifs);
+        var delivered = engNotifs.Items.FirstOrDefault(n => n.Title == title);
+        Assert.NotNull(delivered);
+        Assert.False(delivered.IsRead);
+
+        // Opted-out user did NOT receive announcement
+        var maintNotifs = await maintClient.GetFromJsonAsync<NotificationListResponse>("/api/v1/notifications?pageSize=20", JsonOpts);
+        Assert.NotNull(maintNotifs);
+        Assert.DoesNotContain(maintNotifs.Items, n => n.Title == title);
+
+        // Meridian tenant CANNOT see Apex notifications or mark them read
+        var meridianNotifs = await meridianClient.GetFromJsonAsync<NotificationListResponse>("/api/v1/notifications?pageSize=20", JsonOpts);
+        Assert.NotNull(meridianNotifs);
+        Assert.DoesNotContain(meridianNotifs.Items, n => n.Title == title);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await meridianClient.PostAsync($"/api/v1/notifications/{delivered.Id}/read", null)).StatusCode);
+
+        // Engineer marks own notification read
+        var markResp = await engClient.PostAsync($"/api/v1/notifications/{delivered.Id}/read", null);
+        Assert.Equal(HttpStatusCode.OK, markResp.StatusCode);
+        var readDto = await markResp.Content.ReadFromJsonAsync<NotificationDto>(JsonOpts);
+        Assert.NotNull(readDto);
+        Assert.True(readDto.IsRead);
+    }
+
+    [Fact]
+    public async Task CustomInspectionTemplate_AndRecurrence_SpawnsNextDraftOnApprove()
+    {
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _ = engClient;
+
+        var tplResp = await engClient.PostAsJsonAsync("/api/v1/inspections/templates",
+            new UpsertInspectionTemplateRequest(
+                $"Custom Hydrant Check {Guid.NewGuid():N}"[..36],
+                InspectionType.Scheduled,
+                "Test reusable hydrant checklist",
+                true,
+                [new UpsertInspectionTemplateItemRequest(RiskCategory.FireProtection, "Confirm hydrant static pressure meets minimum.", 1)]));
+        Assert.Equal(HttpStatusCode.OK, tplResp.StatusCode);
+        var template = await tplResp.Content.ReadFromJsonAsync<InspectionTemplateDto>(JsonOpts);
+        Assert.NotNull(template);
+
+        var facs = await engClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+
+        var scheduledDate = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        var createResp = await engClient.PostAsJsonAsync("/api/v1/inspections", new CreateInspectionRequest(
+            facs.Items[0].Id, "Recurring Hydrant Survey", InspectionType.Scheduled,
+            scheduledDate, null, "Hydrant loop", null, false, template.Id, 90));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var insp = await createResp.Content.ReadFromJsonAsync<InspectionDetailDto>(JsonOpts);
+        Assert.NotNull(insp);
+        Assert.Equal(template.Id, insp.TemplateId);
+        Assert.Equal(90, insp.RecurrenceIntervalDays);
+        Assert.Single(insp.Items);
+
+        // Start, pass item, submit, begin-review, approve
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsync($"/api/v1/inspections/{insp.Id}/start", null)).StatusCode);
+        var item = insp.Items[0];
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PutAsJsonAsync($"/api/v1/inspections/{insp.Id}/items/{item.Id}",
+            new UpsertInspectionItemRequest(null, item.Category, item.Prompt, InspectionItemResponse.Pass, "Pressure nominal", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsJsonAsync($"/api/v1/inspections/{insp.Id}/submit", new InspectionReviewRequest("Ready"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsync($"/api/v1/inspections/{insp.Id}/begin-review", null)).StatusCode);
+
+        var approveResp = await engClient.PostAsJsonAsync($"/api/v1/inspections/{insp.Id}/approve", new InspectionReviewRequest("Approved"));
+        Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
+        var approved = await approveResp.Content.ReadFromJsonAsync<InspectionDetailDto>(JsonOpts);
+        Assert.NotNull(approved);
+        Assert.NotNull(approved.SpawnedNextInspectionId);
+
+        var spawned = await engClient.GetFromJsonAsync<InspectionDetailDto>($"/api/v1/inspections/{approved.SpawnedNextInspectionId}", JsonOpts);
+        Assert.NotNull(spawned);
+        Assert.Equal(InspectionStatus.Draft, spawned.Status);
+        Assert.Equal(scheduledDate.AddDays(90), spawned.ScheduledDate);
+        Assert.Single(spawned.Items);
+        Assert.Equal(InspectionItemResponse.Pending, spawned.Items[0].Response);
+    }
+
+    [Fact]
+    public async Task CorrectiveActionDependency_BlocksVerifyUntilPrerequisiteCompletes()
+    {
+        var (engClient, engAuth) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _ = engClient;
+
+        var facs = await engClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+
+        var riskResp = await engClient.PostAsJsonAsync("/api/v1/risks", new CreateRiskFindingRequest(
+            facs.Items[0].Id, null, null, null, "Dependency Test Finding", "Requires sequenced remediation.",
+            RiskCategory.ElectricalHazard, 3, 4, "Two-step isolation and repair.", null, "Isolate then replace."));
+        Assert.Equal(HttpStatusCode.Created, riskResp.StatusCode);
+        var risk = await riskResp.Content.ReadFromJsonAsync<RiskFindingDetailDto>(JsonOpts);
+        Assert.NotNull(risk);
+
+        // Action A (prerequisite)
+        var aResp = await engClient.PostAsJsonAsync("/api/v1/actions", new CreateCorrectiveActionRequest(
+            risk.Id, "Step A: De-energize feeder", "Isolate circuit.", ActionPriority.High,
+            DateTime.UtcNow.AddDays(5), engAuth.User.Id));
+        Assert.Equal(HttpStatusCode.Created, aResp.StatusCode);
+        var actionA = await aResp.Content.ReadFromJsonAsync<CorrectiveActionDetailDto>(JsonOpts);
+        Assert.NotNull(actionA);
+
+        // Action B depends on Action A
+        var bResp = await engClient.PostAsJsonAsync("/api/v1/actions", new CreateCorrectiveActionRequest(
+            risk.Id, "Step B: Replace breaker", "Swap damaged breaker.", ActionPriority.High,
+            DateTime.UtcNow.AddDays(7), engAuth.User.Id, actionA.Id));
+        Assert.Equal(HttpStatusCode.Created, bResp.StatusCode);
+        var actionB = await bResp.Content.ReadFromJsonAsync<CorrectiveActionDetailDto>(JsonOpts);
+        Assert.NotNull(actionB);
+        Assert.True(actionB.IsBlockedByDependency);
+
+        // Start & submit Action B, verify MUST return 409 while A is incomplete
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsync($"/api/v1/actions/{actionB.Id}/start", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsJsonAsync($"/api/v1/actions/{actionB.Id}/complete", new CompleteActionRequest("Breaker mounted"))).StatusCode);
+        var blockedVerify = await engClient.PostAsJsonAsync($"/api/v1/actions/{actionB.Id}/verify", new VerifyActionRequest("Trying early verify"));
+        Assert.Equal(HttpStatusCode.Conflict, blockedVerify.StatusCode);
+        Assert.Contains("prerequisite_action_incomplete", await blockedVerify.Content.ReadAsStringAsync());
+
+        // Complete & verify Action A
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsync($"/api/v1/actions/{actionA.Id}/start", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsJsonAsync($"/api/v1/actions/{actionA.Id}/complete", new CompleteActionRequest("Feeder isolated"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsJsonAsync($"/api/v1/actions/{actionA.Id}/verify", new VerifyActionRequest("Isolation verified"))).StatusCode);
+
+        // Now verify Action B succeeds
+        Assert.Equal(HttpStatusCode.OK, (await engClient.PostAsJsonAsync($"/api/v1/actions/{actionB.Id}/verify", new VerifyActionRequest("Breaker verified"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task AnalyticsIntelligence_EscalationPolicy_AndNewReports_WorkEndToEnd()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _1 = adminClient;
+        using var _2 = engClient;
+
+        // Escalation policy RBAC + update
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await engClient.PutAsJsonAsync("/api/v1/admin/escalation-policy",
+                new UpdateEscalationPolicyRequest(3, 10, 2, "Denied"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await adminClient.PutAsJsonAsync("/api/v1/admin/escalation-policy",
+                new UpdateEscalationPolicyRequest(10, 8, 2, "Invalid"))).StatusCode);
+        var polResp = await adminClient.PutAsJsonAsync("/api/v1/admin/escalation-policy",
+            new UpdateEscalationPolicyRequest(5, 12, 3, "Tightened SLA"));
+        Assert.Equal(HttpStatusCode.OK, polResp.StatusCode);
+
+        // Intelligence endpoint
+        var intel = await engClient.GetFromJsonAsync<RiskIntelligenceDto>("/api/v1/analytics/intelligence", JsonOpts);
+        Assert.NotNull(intel);
+        Assert.NotEmpty(intel.FacilityRankings);
+        Assert.Equal(5, intel.EscalationPolicy.Tier1MaxDays);
+        Assert.Contains("does not predict insurance losses", intel.IndexDisclaimer);
+
+        // Report catalog contains new reports
+        var catalog = await engClient.GetFromJsonAsync<List<ReportMetadataDto>>("/api/v1/reports/catalog", JsonOpts);
+        Assert.NotNull(catalog);
+        Assert.Contains(catalog, r => r.ReportKey == "asset-maintenance");
+        Assert.Contains(catalog, r => r.ReportKey == "historical-comparison-pdf");
+        Assert.Contains(catalog, r => r.ReportKey == "historical-comparison-csv");
+
+        // Asset maintenance PDF
+        var amBytes = await engClient.GetByteArrayAsync("/api/v1/reports/asset-maintenance");
+        Assert.True(amBytes.Length > 1000);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(amBytes, 0, 4));
+
+        // Historical comparison PDF & CSV
+        var hcPdf = await engClient.GetByteArrayAsync("/api/v1/reports/historical-comparison?windowDays=90&format=pdf");
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(hcPdf, 0, 4));
+        var hcCsv = await engClient.GetStringAsync("/api/v1/reports/historical-comparison?windowDays=90&format=csv");
+        Assert.StartsWith("FacilityCode,FacilityName,WindowDays,", hcCsv);
+    }
 }

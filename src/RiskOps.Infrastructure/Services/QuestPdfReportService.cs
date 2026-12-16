@@ -1,9 +1,12 @@
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using QuestPDF;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using RiskOps.Application.Abstractions;
+using RiskOps.Application.DTOs;
+using RiskOps.Application.Services;
 using RiskOps.Domain.Common;
 using RiskOps.Domain.Enums;
 using RiskOps.Domain.Services;
@@ -406,6 +409,10 @@ public sealed class QuestPdfReportService : IReportService
 
         var assigneeIds = actions.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value).Distinct();
         var users = await _userDirectory.GetUsersByIdsAsync(assigneeIds, cancellationToken);
+        var policy = await _db.EscalationPolicies.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.OrganizationId == _currentUser.OrganizationId, cancellationToken);
+        var t1 = policy?.Tier1MaxDays ?? 7;
+        var t2 = policy?.Tier2MaxDays ?? 14;
 
         return await BuildDocumentAsync(
             org.Name,
@@ -453,7 +460,7 @@ public sealed class QuestPdfReportService : IReportService
                     foreach (var a in actions.Take(120))
                     {
                         var isOver = CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now);
-                        var tier = CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now);
+                        var tier = CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now, t1, t2);
                         var owner = a.AssignedToUserId.HasValue
                             ? users.GetValueOrDefault(a.AssignedToUserId.Value)?.FullName ?? "Assigned"
                             : "Unassigned";
@@ -592,6 +599,296 @@ public sealed class QuestPdfReportService : IReportService
                 content.Item().PaddingTop(12).Border(0.5f).BorderColor(BorderGray).Background(SurfaceLight).Padding(8)
                     .Text(RiskScoringEngine.Disclaimer).FontSize(7.5f).FontColor(SlateMuted).Italic();
             }, cancellationToken);
+    }
+
+    public async Task<byte[]> GenerateAssetMaintenanceReportPdfAsync(
+        Guid? facilityId,
+        bool overdueOnly,
+        DateTime? fromUtc,
+        DateTime? toUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var org = await GetCurrentOrgAsync(cancellationToken);
+        var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
+        if (facilityId.HasValue)
+            await _facilityAccess.EnsureFacilityAccessAsync(facilityId.Value, cancellationToken);
+
+        var assetsQuery = _db.Assets.AsNoTracking().Include(a => a.Facility).AsQueryable();
+        if (facilityId.HasValue) assetsQuery = assetsQuery.Where(a => a.FacilityId == facilityId.Value);
+        else if (restricted is not null) assetsQuery = assetsQuery.Where(a => restricted.Contains(a.FacilityId));
+
+        var now = DateTime.UtcNow;
+        if (overdueOnly)
+            assetsQuery = assetsQuery.Where(a => a.Status != AssetStatus.Decommissioned && a.NextMaintenanceAt.HasValue && a.NextMaintenanceAt < now);
+
+        var assets = await assetsQuery
+            .OrderBy(a => a.Facility.Code).ThenBy(a => a.NextMaintenanceAt ?? DateTime.MaxValue)
+            .Select(a => new
+            {
+                a.Id, a.AssetTag, a.Name, a.Category, a.Status, a.Criticality,
+                FacilityCode = a.Facility.Code, a.LastMaintenanceAt, a.NextMaintenanceAt
+            })
+            .ToListAsync(cancellationToken);
+
+        var assetIds = assets.Select(a => a.Id).ToList();
+        var recordsQuery = _db.AssetMaintenanceRecords.AsNoTracking()
+            .Where(m => assetIds.Contains(m.AssetId));
+        if (fromUtc.HasValue) recordsQuery = recordsQuery.Where(m => m.PerformedAt >= fromUtc.Value);
+        if (toUtc.HasValue) recordsQuery = recordsQuery.Where(m => m.PerformedAt <= toUtc.Value);
+
+        var records = await recordsQuery
+            .OrderByDescending(m => m.PerformedAt)
+            .Take(100)
+            .Select(m => new
+            {
+                m.AssetId, m.PerformedAt, m.MaintenanceType, m.Outcome, m.WorkOrderReference, m.Summary, m.PerformedByUserId
+            })
+            .ToListAsync(cancellationToken);
+
+        var assetTagLookup = assets.ToDictionary(a => a.Id, a => a.AssetTag);
+        var users = await _userDirectory.GetUsersByIdsAsync(records.Select(r => r.PerformedByUserId), cancellationToken);
+        var overdueCount = assets.Count(a => a.Status != AssetStatus.Decommissioned && a.NextMaintenanceAt.HasValue && a.NextMaintenanceAt < now);
+        var subtitle = overdueOnly
+            ? $"Assets with Overdue Preventive Maintenance ({assets.Count} asset(s))"
+            : $"Asset Condition & Maintenance Summary ({assets.Count} asset(s))";
+
+        return await BuildDocumentAsync(
+            org.Name, org.IsDemoData,
+            "Asset Maintenance & Lifecycle Report",
+            subtitle,
+            DateRangeLabel(fromUtc, toUtc),
+            content =>
+            {
+                content.Item().Element(c => RenderKpiStrip(c,
+                [
+                    ("Assets In Scope", assets.Count.ToString()),
+                    ("Operational", assets.Count(a => a.Status == AssetStatus.Operational).ToString()),
+                    ("Degraded / Down", assets.Count(a => a.Status is AssetStatus.Degraded or AssetStatus.OutOfService or AssetStatus.UnderMaintenance).ToString()),
+                    ("Mission Critical", assets.Count(a => a.Criticality == AssetCriticality.MissionCritical).ToString()),
+                    ("Overdue PM", overdueCount.ToString()),
+                    ("Logs Shown", records.Count.ToString())
+                ]));
+
+                content.Item().PaddingTop(12).Text("Asset Maintenance Schedule").FontSize(11).SemiBold().FontColor(SlateDark);
+                content.Item().Table(table =>
+                {
+                    table.ColumnsDefinition(cols =>
+                    {
+                        cols.ConstantColumn(60);
+                        cols.ConstantColumn(48);
+                        cols.RelativeColumn(2.1f);
+                        cols.ConstantColumn(72);
+                        cols.ConstantColumn(68);
+                        cols.ConstantColumn(62);
+                    });
+                    table.Header(h =>
+                    {
+                        HeaderCell(h, "Tag");
+                        HeaderCell(h, "Fac");
+                        HeaderCell(h, "Asset");
+                        HeaderCell(h, "Status");
+                        HeaderCell(h, "Last PM");
+                        HeaderCell(h, "Next PM");
+                    });
+                    foreach (var a in assets.Take(100))
+                    {
+                        var isOver = a.Status != AssetStatus.Decommissioned && a.NextMaintenanceAt.HasValue && a.NextMaintenanceAt < now;
+                        BodyCell(table, a.AssetTag);
+                        BodyCell(table, a.FacilityCode);
+                        BodyCell(table, $"{a.Name} ({a.Criticality})");
+                        BodyCell(table, a.Status.ToString());
+                        BodyCell(table, a.LastMaintenanceAt?.ToString("yyyy-MM-dd") ?? "—");
+                        table.Cell().BorderBottom(0.5f).BorderColor(BorderGray).Padding(4)
+                            .Text(a.NextMaintenanceAt?.ToString("yyyy-MM-dd") ?? "—").FontSize(7.5f)
+                            .FontColor(isOver ? "#b91c1c" : SlateDark);
+                    }
+                });
+
+                content.Item().PaddingTop(12).Text("Recent Maintenance Logs").FontSize(11).SemiBold().FontColor(SlateDark);
+                if (records.Count == 0)
+                {
+                    content.Item().PaddingTop(4).Text("No maintenance records found for the selected scope and date window.").FontSize(8.5f).FontColor(SlateMuted);
+                }
+                else
+                {
+                    content.Item().Table(table =>
+                    {
+                        table.ColumnsDefinition(cols =>
+                        {
+                            cols.ConstantColumn(58);
+                            cols.ConstantColumn(58);
+                            cols.ConstantColumn(78);
+                            cols.ConstantColumn(68);
+                            cols.RelativeColumn(2f);
+                            cols.RelativeColumn(1f);
+                        });
+                        table.Header(h =>
+                        {
+                            HeaderCell(h, "Date");
+                            HeaderCell(h, "Tag");
+                            HeaderCell(h, "Type");
+                            HeaderCell(h, "Outcome");
+                            HeaderCell(h, "Summary");
+                            HeaderCell(h, "Technician");
+                        });
+                        foreach (var m in records)
+                        {
+                            BodyCell(table, m.PerformedAt.ToString("yyyy-MM-dd"));
+                            BodyCell(table, assetTagLookup.GetValueOrDefault(m.AssetId, "—"));
+                            BodyCell(table, m.MaintenanceType);
+                            BodyCell(table, m.Outcome.ToString());
+                            BodyCell(table, m.Summary);
+                            BodyCell(table, users.GetValueOrDefault(m.PerformedByUserId)?.FullName ?? "Unknown");
+                        }
+                    });
+                }
+            }, cancellationToken);
+    }
+
+    public async Task<byte[]> GenerateHistoricalComparisonPdfAsync(
+        Guid? facilityId,
+        int windowDays,
+        CancellationToken cancellationToken = default)
+    {
+        var days = Math.Clamp(windowDays, 30, 365);
+        var org = await GetCurrentOrgAsync(cancellationToken);
+        var (rows, curStart, now, priorStart) = await BuildHistoricalComparisonRowsAsync(facilityId, days, cancellationToken);
+
+        return await BuildDocumentAsync(
+            org.Name, org.IsDemoData,
+            $"Historical Risk Comparison Report ({days}-Day Windows)",
+            $"Current ({curStart:yyyy-MM-dd} to {now:yyyy-MM-dd}) vs Prior ({priorStart:yyyy-MM-dd} to {curStart:yyyy-MM-dd})",
+            $"Window: {days} days each",
+            content =>
+            {
+                content.Item().Element(c => RenderKpiStrip(c,
+                [
+                    ("Current Findings", rows.Sum(r => r.CurrentFindings).ToString()),
+                    ("Prior Findings", rows.Sum(r => r.PriorFindings).ToString()),
+                    ("Cur High/Crit", rows.Sum(r => r.CurrentHighCritical).ToString()),
+                    ("Cur Insp Approved", rows.Sum(r => r.CurrentInspectionsApproved).ToString()),
+                    ("Cur CAPAs Done", rows.Sum(r => r.CurrentActionsCompleted).ToString()),
+                    ("Prior CAPAs Done", rows.Sum(r => r.PriorActionsCompleted).ToString())
+                ]));
+
+                content.Item().PaddingTop(12).Text("Facility Period-over-Period Movement").FontSize(11).SemiBold().FontColor(SlateDark);
+                content.Item().Table(table =>
+                {
+                    table.ColumnsDefinition(cols =>
+                    {
+                        cols.ConstantColumn(52);
+                        cols.RelativeColumn(1.8f);
+                        cols.ConstantColumn(48);
+                        cols.ConstantColumn(48);
+                        cols.ConstantColumn(52);
+                        cols.ConstantColumn(52);
+                        cols.ConstantColumn(52);
+                        cols.ConstantColumn(52);
+                    });
+                    table.Header(h =>
+                    {
+                        HeaderCell(h, "Code");
+                        HeaderCell(h, "Facility");
+                        HeaderCell(h, "Fnd Cur", true);
+                        HeaderCell(h, "Fnd Prv", true);
+                        HeaderCell(h, "CAPA Cur", true);
+                        HeaderCell(h, "CAPA Prv", true);
+                        HeaderCell(h, "Avg Cur", true);
+                        HeaderCell(h, "Score Δ", true);
+                    });
+                    foreach (var r in rows)
+                    {
+                        BodyCell(table, r.FacilityCode);
+                        BodyCell(table, r.FacilityName);
+                        BodyCell(table, r.CurrentFindings.ToString(), true);
+                        BodyCell(table, r.PriorFindings.ToString(), true);
+                        BodyCell(table, r.CurrentActionsCompleted.ToString(), true);
+                        BodyCell(table, r.PriorActionsCompleted.ToString(), true);
+                        BodyCell(table, r.CurrentAvgScore.ToString("0.0"), true);
+                        BodyCell(table, r.AvgScoreDelta > 0 ? $"+{r.AvgScoreDelta:0.0}" : r.AvgScoreDelta.ToString("0.0"), true);
+                    }
+                });
+
+                content.Item().PaddingTop(12).Border(0.5f).BorderColor(BorderGray).Background(SurfaceLight).Padding(8)
+                    .Text(RiskScoringEngine.Disclaimer).FontSize(7.5f).FontColor(SlateMuted).Italic();
+            }, cancellationToken);
+    }
+
+    public async Task<string> GenerateHistoricalComparisonCsvAsync(
+        Guid? facilityId,
+        int windowDays,
+        CancellationToken cancellationToken = default)
+    {
+        var days = Math.Clamp(windowDays, 30, 365);
+        var (rows, _, _, _) = await BuildHistoricalComparisonRowsAsync(facilityId, days, cancellationToken);
+        var sb = new StringBuilder();
+        sb.AppendLine("FacilityCode,FacilityName,WindowDays,CurrentFindings,PriorFindings,CurrentHighCritical,PriorHighCritical,CurrentInspectionsApproved,PriorInspectionsApproved,CurrentActionsCompleted,PriorActionsCompleted,CurrentAvgScore,PriorAvgScore,AvgScoreDelta");
+        foreach (var r in rows)
+        {
+            sb.AppendLine(string.Join(',',
+                CodeAndConcurrencyHelper.EscapeCsv(r.FacilityCode),
+                CodeAndConcurrencyHelper.EscapeCsv(r.FacilityName),
+                days,
+                r.CurrentFindings, r.PriorFindings,
+                r.CurrentHighCritical, r.PriorHighCritical,
+                r.CurrentInspectionsApproved, r.PriorInspectionsApproved,
+                r.CurrentActionsCompleted, r.PriorActionsCompleted,
+                r.CurrentAvgScore.ToString("0.0"), r.PriorAvgScore.ToString("0.0"), r.AvgScoreDelta.ToString("0.0")));
+        }
+        return sb.ToString();
+    }
+
+    private async Task<(IReadOnlyList<HistoricalWindowFacilityRowDto> Rows, DateTime CurrentStart, DateTime Now, DateTime PriorStart)>
+        BuildHistoricalComparisonRowsAsync(Guid? facilityId, int windowDays, CancellationToken ct)
+    {
+        var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(ct);
+        if (facilityId.HasValue)
+            await _facilityAccess.EnsureFacilityAccessAsync(facilityId.Value, ct);
+
+        var facilitiesQuery = _db.Facilities.AsNoTracking().AsQueryable();
+        if (facilityId.HasValue) facilitiesQuery = facilitiesQuery.Where(f => f.Id == facilityId.Value);
+        else if (restricted is not null) facilitiesQuery = facilitiesQuery.Where(f => restricted.Contains(f.Id));
+        var facilities = await facilitiesQuery.OrderBy(f => f.Code).Select(f => new { f.Id, f.Code, f.Name }).ToListAsync(ct);
+        var facIds = facilities.Select(f => f.Id).ToList();
+
+        var now = DateTime.UtcNow;
+        var curStart = now.AddDays(-windowDays);
+        var priorStart = curStart.AddDays(-windowDays);
+
+        var findings = await _db.RiskFindings.AsNoTracking()
+            .Where(r => facIds.Contains(r.FacilityId) && r.IdentifiedAt >= priorStart && r.IdentifiedAt <= now)
+            .Select(r => new { r.FacilityId, r.IdentifiedAt, r.CurrentScore, r.CurrentLevel })
+            .ToListAsync(ct);
+
+        var inspections = await _db.Inspections.AsNoTracking()
+            .Where(i => facIds.Contains(i.FacilityId) && i.ApprovedAt.HasValue && i.ApprovedAt >= priorStart && i.ApprovedAt <= now)
+            .Select(i => new { i.FacilityId, i.ApprovedAt })
+            .ToListAsync(ct);
+
+        var actions = await _db.CorrectiveActions.AsNoTracking()
+            .Where(a => facIds.Contains(a.FacilityId) && a.CompletedAt.HasValue && a.CompletedAt >= priorStart && a.CompletedAt <= now)
+            .Select(a => new { a.FacilityId, a.CompletedAt })
+            .ToListAsync(ct);
+
+        var rows = facilities.Select(f =>
+        {
+            var curF = findings.Where(x => x.FacilityId == f.Id && x.IdentifiedAt >= curStart).ToList();
+            var prvF = findings.Where(x => x.FacilityId == f.Id && x.IdentifiedAt < curStart).ToList();
+            var curAvg = curF.Count == 0 ? 0 : Math.Round(curF.Average(x => x.CurrentScore), 1);
+            var prvAvg = prvF.Count == 0 ? 0 : Math.Round(prvF.Average(x => x.CurrentScore), 1);
+            return new HistoricalWindowFacilityRowDto(
+                f.Id, f.Code, f.Name,
+                curF.Count, prvF.Count,
+                curF.Count(x => x.CurrentLevel is RiskLevel.High or RiskLevel.Critical),
+                prvF.Count(x => x.CurrentLevel is RiskLevel.High or RiskLevel.Critical),
+                inspections.Count(x => x.FacilityId == f.Id && x.ApprovedAt >= curStart),
+                inspections.Count(x => x.FacilityId == f.Id && x.ApprovedAt < curStart),
+                actions.Count(x => x.FacilityId == f.Id && x.CompletedAt >= curStart),
+                actions.Count(x => x.FacilityId == f.Id && x.CompletedAt < curStart),
+                curAvg, prvAvg, Math.Round(curAvg - prvAvg, 1));
+        }).ToList();
+
+        return (rows, curStart, now, priorStart);
     }
 
     private async Task<Domain.Entities.Organization> GetCurrentOrgAsync(CancellationToken ct)

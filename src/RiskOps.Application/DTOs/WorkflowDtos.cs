@@ -23,7 +23,9 @@ public sealed record InspectionSummaryDto(
     int AssetCount,
     int ItemCount,
     int FailedItemCount,
-    int FindingsCount);
+    int FindingsCount,
+    int? RecurrenceIntervalDays = null,
+    DateTime? NextScheduledDate = null);
 
 public sealed record InspectionItemDto(
     Guid Id,
@@ -66,7 +68,12 @@ public sealed record InspectionDetailDto(
     IReadOnlyList<InspectionStatus> AllowedNextStates,
     string RowVersion,
     DateTime CreatedAt,
-    DateTime? UpdatedAt);
+    DateTime? UpdatedAt,
+    Guid? TemplateId = null,
+    string? TemplateName = null,
+    int? RecurrenceIntervalDays = null,
+    DateTime? NextScheduledDate = null,
+    Guid? SpawnedNextInspectionId = null);
 
 public sealed record CreateInspectionRequest(
     Guid FacilityId,
@@ -76,7 +83,9 @@ public sealed record CreateInspectionRequest(
     Guid? LeadInspectorId,
     string? ScopeSummary,
     IReadOnlyList<Guid>? AssetIds,
-    bool PopulateDefaultChecklist = true);
+    bool PopulateDefaultChecklist = true,
+    Guid? TemplateId = null,
+    int? RecurrenceIntervalDays = null);
 
 public sealed record UpdateInspectionRequest(
     string Title,
@@ -86,7 +95,8 @@ public sealed record UpdateInspectionRequest(
     string? ScopeSummary,
     string? SummaryNotes,
     IReadOnlyList<Guid>? AssetIds,
-    string? RowVersion);
+    string? RowVersion,
+    int? RecurrenceIntervalDays = null);
 
 public sealed record UpsertInspectionItemRequest(
     Guid? AssetId,
@@ -222,7 +232,10 @@ public sealed record CorrectiveActionSummaryDto(
     bool IsOverdue,
     int EscalationLevel,
     DateTime? CompletedAt,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    Guid? DependsOnActionId = null,
+    string? DependsOnActionCode = null,
+    CorrectiveActionStatus? DependsOnActionStatus = null);
 
 public sealed record ActionCommentDto(
     Guid Id,
@@ -283,7 +296,12 @@ public sealed record CorrectiveActionDetailDto(
     IReadOnlyList<CorrectiveActionStatus> AllowedNextStates,
     string RowVersion,
     DateTime CreatedAt,
-    DateTime? UpdatedAt);
+    DateTime? UpdatedAt,
+    Guid? DependsOnActionId = null,
+    string? DependsOnActionCode = null,
+    string? DependsOnActionTitle = null,
+    CorrectiveActionStatus? DependsOnActionStatus = null,
+    bool IsBlockedByDependency = false);
 
 public sealed record CreateCorrectiveActionRequest(
     Guid RiskFindingId,
@@ -291,7 +309,8 @@ public sealed record CreateCorrectiveActionRequest(
     string Description,
     ActionPriority Priority,
     DateTime DueDate,
-    Guid? AssignedToUserId);
+    Guid? AssignedToUserId,
+    Guid? DependsOnActionId = null);
 
 public sealed record AssignActionRequest(Guid AssignedToUserId, string? Comment);
 public sealed record ProgressActionRequest(int ProgressPercent, string? Comment);

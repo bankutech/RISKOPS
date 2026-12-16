@@ -439,6 +439,10 @@ public sealed class RisksController : ControllerBase
         userIds.AddRange(r.Assessments.Select(a => a.AssessedById));
         userIds.AddRange(visibleActions.Where(a => a.AssignedToUserId.HasValue).Select(a => a.AssignedToUserId!.Value));
         var users = await _userDirectory.GetUsersByIdsAsync(userIds, ct);
+        var policy = await _db.EscalationPolicies.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.OrganizationId == _currentUser.OrganizationId, ct);
+        var t1 = policy?.Tier1MaxDays ?? 7;
+        var t2 = policy?.Tier2MaxDays ?? 14;
         var now = DateTime.UtcNow;
 
         return new RiskFindingDetailDto(
@@ -461,7 +465,7 @@ public sealed class RisksController : ControllerBase
                 a.AssignedToUserId.HasValue ? users.GetValueOrDefault(a.AssignedToUserId.Value)?.FullName : null,
                 a.DueDate, a.ProgressPercent,
                 CorrectiveActionWorkflow.IsOverdue(a.Status, a.DueDate, now),
-                CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now),
+                CorrectiveActionWorkflow.CalculateEscalationLevel(a.Status, a.DueDate, now, t1, t2),
                 a.CompletedAt, a.CreatedAt)).ToList(),
             RiskScoringEngine.Disclaimer,
             CodeAndConcurrencyHelper.EncodeRowVersion(r.RowVersion),
