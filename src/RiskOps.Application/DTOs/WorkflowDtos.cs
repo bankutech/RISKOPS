@@ -399,7 +399,8 @@ public sealed record DashboardDto(
     IReadOnlyList<AuditLogDto> RecentActivities,
     IReadOnlyList<CorrectiveActionSummaryDto> UrgentOverdueActions,
     RiskScoringConfigDto ActiveScoringConfig,
-    bool IsDemoData);
+    bool IsDemoData,
+    int ActiveImpairmentsCount = 0);
 
 public sealed record ReportMetadataDto(
     string ReportKey,

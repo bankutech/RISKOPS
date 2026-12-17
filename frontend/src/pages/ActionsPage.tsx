@@ -5,7 +5,7 @@ import { Download, Search } from 'lucide-react';
 import { apiRequest, buildQuery, downloadAuthorizedFile } from '../api/client';
 import { EmptyState, ErrorBanner, LoadingState, Pagination, SortableTh } from '../components/UiPrimitives';
 import { useToast } from '../components/ToastContext';
-import type { ActionPriority, CorrectiveActionStatus, CorrectiveActionSummaryDto, FacilityOptionDto, PagedResult } from '../types/api';
+import type { ActionPriority, CorrectiveActionStatus, CorrectiveActionSummaryDto, EscalationPolicyDto, FacilityOptionDto, PagedResult } from '../types/api';
 import { actionBadgeClass, formatDate, formatEnum, priorityBadgeClass, riskBadgeClass } from '../utils/format';
 import { useDebouncedValue } from '../utils/hooks';
 
@@ -13,17 +13,32 @@ const STATUSES: CorrectiveActionStatus[] = ['Open', 'Assigned', 'InProgress', 'P
 const PRIORITIES: ActionPriority[] = ['Critical', 'High', 'Medium', 'Low'];
 
 export function ActionsPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { notify } = useToast();
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
   const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
   const [status, setStatus] = useState(searchParams.get('status') ?? '');
-  const [priority, setPriority] = useState('');
+  const [priority, setPriority] = useState(searchParams.get('priority') ?? '');
   const [overdueOnly, setOverdueOnly] = useState(searchParams.get('overdueOnly') === 'true');
   const [sortBy, setSortBy] = useState('due');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const syncQuery = (updates: Record<string, string | boolean>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v) next.delete(k);
+      else next.set(k, String(v));
+    }
+    setSearchParams(next, { replace: true });
+    setPage(1);
+  };
+
+  const { data: policy } = useQuery({
+    queryKey: ['escalation-policy'],
+    queryFn: () => apiRequest<EscalationPolicyDto>('/api/v1/admin/escalation-policy'),
+  });
 
   const { data: facilities } = useQuery({
     queryKey: ['facility-options'],
@@ -49,7 +64,9 @@ export function ActionsPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Corrective Actions</h1>
-          <p className="page-subtitle">Preventive remediation workflow with overdue escalation (T1: 1–7d, T2: 8–14d, T3: &gt;14d).</p>
+          <p className="page-subtitle">
+            Preventive remediation workflow with overdue escalation (T1: 1–{policy?.tier1MaxDays ?? 7}d, T2: {(policy?.tier1MaxDays ?? 7) + 1}–{policy?.tier2MaxDays ?? 14}d, T3: &gt;{policy?.tier2MaxDays ?? 14}d).
+          </p>
         </div>
         <div className="page-actions">
           <button
@@ -84,22 +101,22 @@ export function ActionsPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" aria-label="Search corrective actions" placeholder="Search action, risk code, title..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search corrective actions" placeholder="Search action, risk code, title..." value={search} onChange={(e) => { setSearch(e.target.value); syncQuery({ search: e.target.value }); }} />
             </div>
-            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); syncQuery({ facilityId: e.target.value }); }}>
               <option value="">All Facilities</option>
               {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); syncQuery({ status: e.target.value }); }}>
               <option value="">All Statuses</option>
               {STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by priority" value={priority} onChange={(e) => { setPriority(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by priority" value={priority} onChange={(e) => { setPriority(e.target.value); syncQuery({ priority: e.target.value }); }}>
               <option value="">All Priorities</option>
               {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={overdueOnly} onChange={(e) => { setOverdueOnly(e.target.checked); setPage(1); }} />
+              <input type="checkbox" checked={overdueOnly} onChange={(e) => { setOverdueOnly(e.target.checked); syncQuery({ overdueOnly: e.target.checked }); }} />
               Overdue Only
             </label>
           </div>

@@ -168,7 +168,7 @@ public sealed class NotificationService : INotificationService
             => pref.InspectionAssignmentsEnabled,
         NotificationType.ActionAssigned or NotificationType.ActionSubmitted or NotificationType.ActionVerified or NotificationType.ActionReopened
             => pref.ActionAssignmentsEnabled,
-        NotificationType.ActionEscalated => pref.EscalationAlertsEnabled,
+        NotificationType.ActionEscalated or NotificationType.ImpairmentAlert => pref.EscalationAlertsEnabled,
         NotificationType.Announcement => pref.AnnouncementsEnabled,
         _ => true
     };

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { apiRequest, buildQuery } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -17,17 +17,28 @@ export function InspectionsPage() {
   const { hasRole } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
   const canCreate = hasRole('Administrator', 'RiskEngineer');
 
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
   const debouncedSearch = useDebouncedValue(search, 250);
-  const [facilityId, setFacilityId] = useState('');
-  const [status, setStatus] = useState('');
+  const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
+  const [status, setStatus] = useState(searchParams.get('status') ?? '');
   const [sortBy, setSortBy] = useState('scheduled');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [modalOpen, setModalOpen] = useState(false);
+
+  const syncQuery = (updates: Record<string, string>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v) next.delete(k);
+      else next.set(k, v);
+    }
+    setSearchParams(next, { replace: true });
+    setPage(1);
+  };
 
   const [form, setForm] = useState({
     facilityId: '',
@@ -141,13 +152,13 @@ export function InspectionsPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" aria-label="Search inspections" placeholder="Search number, title, facility..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search inspections" placeholder="Search number, title, facility..." value={search} onChange={(e) => { setSearch(e.target.value); syncQuery({ search: e.target.value }); }} />
             </div>
-            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); syncQuery({ facilityId: e.target.value }); }}>
               <option value="">All Facilities</option>
               {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); syncQuery({ status: e.target.value }); }}>
               <option value="">All Statuses</option>
               {STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
             </select>

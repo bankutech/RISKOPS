@@ -316,6 +316,73 @@ public sealed class AdminController : ControllerBase
             newConfig.IsActive, newConfig.Notes, _currentUser.FullName, newConfig.CreatedAt));
     }
 
+    [HttpPost("scoring-configs/preview-impact")]
+    [Authorize(Roles = RoleNames.Administrator)]
+    public async Task<ActionResult<ScoringImpactPreviewDto>> PreviewScoringImpact(
+        [FromBody] UpdateRiskScoringConfigRequest request,
+        [FromServices] IValidator<UpdateRiskScoringConfigRequest> validator,
+        CancellationToken cancellationToken)
+    {
+        await validator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var candidate = new RiskScoringConfig
+        {
+            OrganizationId = _currentUser.OrganizationId,
+            Version = 0,
+            LowMax = request.LowMax,
+            ModerateMax = request.ModerateMax,
+            HighMax = request.HighMax,
+            CriticalMin = request.CriticalMin,
+            LowSlaDays = request.LowSlaDays,
+            ModerateSlaDays = request.ModerateSlaDays,
+            HighSlaDays = request.HighSlaDays,
+            CriticalSlaDays = request.CriticalSlaDays
+        };
+        RiskScoringEngine.ValidateConfig(candidate);
+
+        var activeVersion = await _db.RiskScoringConfigs.AsNoTracking()
+            .Where(c => c.IsActive)
+            .OrderByDescending(c => c.Version)
+            .Select(c => c.Version)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var openFindings = await _db.RiskFindings.AsNoTracking()
+            .Where(r => r.Status == RiskFindingStatus.Open || r.Status == RiskFindingStatus.InRemediation)
+            .Select(r => new { r.CurrentScore, r.CurrentLevel })
+            .ToListAsync(cancellationToken);
+
+        var unchanged = 0;
+        var escalated = 0;
+        var downgraded = 0;
+        var shiftCounts = new Dictionary<(RiskLevel From, RiskLevel To), int>();
+
+        foreach (var f in openFindings)
+        {
+            var (projected, _, _, _) = RiskScoringEngine.Classify(f.CurrentScore, candidate);
+            if (projected == f.CurrentLevel)
+            {
+                unchanged++;
+            }
+            else
+            {
+                if (projected > f.CurrentLevel) escalated++;
+                else downgraded++;
+
+                var key = (f.CurrentLevel, projected);
+                shiftCounts[key] = shiftCounts.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        var shifts = shiftCounts
+            .Select(kv => new ScoringBandShiftDto(kv.Key.From, kv.Key.To, kv.Value))
+            .OrderByDescending(s => s.ToLevel)
+            .ThenByDescending(s => s.FromLevel)
+            .ToList();
+
+        return Ok(new ScoringImpactPreviewDto(
+            activeVersion, openFindings.Count, unchanged, escalated, downgraded, shifts));
+    }
+
     [HttpGet("escalation-policy")]
     public async Task<ActionResult<EscalationPolicyDto>> GetEscalationPolicy(CancellationToken cancellationToken)
     {

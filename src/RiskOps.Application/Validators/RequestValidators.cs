@@ -362,3 +362,35 @@ public sealed class UpdateEscalationPolicyRequestValidator : AbstractValidator<U
         RuleFor(x => x.Notes).MaximumLength(500);
     }
 }
+
+public sealed class CreateImpairmentPermitRequestValidator : AbstractValidator<CreateImpairmentPermitRequest>
+{
+    public CreateImpairmentPermitRequestValidator()
+    {
+        RuleFor(x => x.FacilityId).NotEmpty();
+        RuleFor(x => x.SystemAffected).NotEmpty().MaximumLength(160);
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(1500);
+        RuleFor(x => x.FireWatchOwner).MaximumLength(120);
+        RuleFor(x => x.Precautions).NotEmpty().MaximumLength(2000);
+        RuleFor(x => x.ScheduledStartAt).NotEmpty();
+        RuleFor(x => x.ExpectedRestoreAt)
+            .GreaterThan(x => x.ScheduledStartAt)
+            .WithMessage("Expected restoration time must be later than scheduled start time.");
+    }
+}
+
+public sealed class RestoreImpairmentRequestValidator : AbstractValidator<RestoreImpairmentRequest>
+{
+    public RestoreImpairmentRequestValidator()
+    {
+        RuleFor(x => x.RestorationNotes).NotEmpty().MaximumLength(1500);
+    }
+}
+
+public sealed class CancelImpairmentRequestValidator : AbstractValidator<CancelImpairmentRequest>
+{
+    public CancelImpairmentRequestValidator()
+    {
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(1000);
+    }
+}

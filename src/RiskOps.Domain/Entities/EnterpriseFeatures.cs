@@ -57,3 +57,32 @@ public class EscalationPolicy : TenantAuditableEntity
     public int ReminderLeadDays { get; set; } = 3;
     public string? Notes { get; set; }
 }
+
+/// <summary>
+/// Fire-protection or critical utility impairment ("Red-Tag Permit") tracking temporary outages,
+/// fire-watch precautions, and verified restoration windows.
+/// </summary>
+public class ImpairmentPermit : TenantAuditableEntity
+{
+    public string PermitCode { get; set; } = string.Empty;
+    public Guid FacilityId { get; set; }
+    public Guid? AssetId { get; set; }
+    public string SystemAffected { get; set; } = string.Empty;
+    public string Reason { get; set; } = string.Empty;
+    public ImpairmentStatus Status { get; set; } = ImpairmentStatus.Scheduled;
+    public bool FireWatchAssigned { get; set; }
+    public string? FireWatchOwner { get; set; }
+    public string Precautions { get; set; } = string.Empty;
+    public DateTime ScheduledStartAt { get; set; }
+    public DateTime ExpectedRestoreAt { get; set; }
+    public DateTime? ActivatedAt { get; set; }
+    public DateTime? RestoredAt { get; set; }
+    public string? RestorationNotes { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public string? CancellationReason { get; set; }
+    public Guid CreatedByUserId { get; set; }
+    public Guid? RestoredByUserId { get; set; }
+
+    public Facility Facility { get; set; } = null!;
+    public Asset? Asset { get; set; }
+}

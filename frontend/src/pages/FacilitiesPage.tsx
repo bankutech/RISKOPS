@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { apiRequest, buildQuery } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -17,16 +17,27 @@ export function FacilitiesPage() {
   const { hasRole } = useAuth();
   const { notify } = useToast();
   const qc = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isAdmin = hasRole('Administrator');
 
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
   const debouncedSearch = useDebouncedValue(search, 250);
-  const [typeFilter, setTypeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState(searchParams.get('type') ?? '');
+  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') ?? '');
   const [sortBy, setSortBy] = useState('code');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [modalOpen, setModalOpen] = useState(false);
+
+  const syncQuery = (updates: Record<string, string>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v) next.delete(k);
+      else next.set(k, v);
+    }
+    setSearchParams(next, { replace: true });
+    setPage(1);
+  };
 
   const [form, setForm] = useState({
     name: '',
@@ -132,7 +143,7 @@ export function FacilitiesPage() {
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
-                  setPage(1);
+                  syncQuery({ search: e.target.value });
                 }}
               />
             </div>
@@ -142,7 +153,7 @@ export function FacilitiesPage() {
               value={typeFilter}
               onChange={(e) => {
                 setTypeFilter(e.target.value);
-                setPage(1);
+                syncQuery({ type: e.target.value });
               }}
             >
               <option value="">All Types</option>
@@ -154,7 +165,7 @@ export function FacilitiesPage() {
               value={statusFilter}
               onChange={(e) => {
                 setStatusFilter(e.target.value);
-                setPage(1);
+                syncQuery({ status: e.target.value });
               }}
             >
               <option value="">All Statuses</option>

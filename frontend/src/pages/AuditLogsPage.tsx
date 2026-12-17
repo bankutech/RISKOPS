@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { Copy, Search } from 'lucide-react';
 import { apiRequest, buildQuery } from '../api/client';
+import { useToast } from '../components/ToastContext';
 import { EmptyState, ErrorBanner, LoadingState, ModalDialog, Pagination } from '../components/UiPrimitives';
 import type { AuditLogDto, PagedResult } from '../types/api';
 import { formatDateTime } from '../utils/format';
 import { useDebouncedValue } from '../utils/hooks';
 
 export function AuditLogsPage() {
+  const { notify } = useToast();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
@@ -62,7 +64,7 @@ export function AuditLogsPage() {
             </div>
             <select className="filter-select" aria-label="Filter by entity type" value={entityType} onChange={(e) => { setEntityType(e.target.value); setPage(1); }}>
               <option value="">All Entities</option>
-              {['User', 'Organization', 'Facility', 'Asset', 'AssetMaintenanceRecord', 'Inspection', 'RiskFinding', 'RiskScoringConfig', 'CorrectiveAction', 'Attachment', 'Report'].map((t) => (
+              {['User', 'Organization', 'Facility', 'Asset', 'AssetMaintenanceRecord', 'Inspection', 'InspectionTemplate', 'RiskFinding', 'RiskScoringConfig', 'EscalationPolicy', 'CorrectiveAction', 'ImpairmentPermit', 'Notification', 'Attachment', 'Report'].map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
             </select>
@@ -137,7 +139,23 @@ export function AuditLogsPage() {
         onClose={() => setSelected(null)}
         title={selected ? `Audit Event — ${selected.actionType}` : 'Audit Event'}
         size="lg"
-        footer={<button type="button" className="btn" onClick={() => setSelected(null)}>Close</button>}
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', width: '100%' }}>
+            {selected && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(JSON.stringify(selected, null, 2))
+                    .then(() => notify('Audit event JSON copied.', 'success'));
+                }}
+              >
+                <Copy size={13} aria-hidden="true" /> Copy JSON
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => setSelected(null)}>Close</button>
+          </div>
+        }
       >
         {selected && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

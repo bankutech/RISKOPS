@@ -19,7 +19,7 @@ Health checks (Anonymous): `GET /health/live` · `GET /health/ready`
 | | `POST /api/v1/auth/refresh` | Public (cookie) | Rotates refresh token; detects reuse |
 | | `POST /api/v1/auth/logout` | Public (cookie) | Revokes refresh token and clears cookie |
 | | `GET /api/v1/auth/me` | Authenticated | Current user, roles, assigned facilities |
-| | `POST /api/v1/auth/change-password` | Authenticated | Revokes active refresh tokens |
+| | `POST /api/v1/auth/change-password` | Authenticated | Revokes active refresh tokens & rotates `SecurityStamp` |
 | **Admin** | `GET /api/v1/admin/organization` | Authenticated | Current tenant profile |
 | | `PUT /api/v1/admin/organization` | Administrator | Updates org profile |
 | | `GET /api/v1/admin/roles` | Admin, RiskEng, FacMgr | Role catalog |
@@ -27,6 +27,7 @@ Health checks (Anonymous): `GET /health/live` · `GET /health/ready`
 | | `POST /api/v1/admin/users` | Administrator | Creates user + roles + facility assignments |
 | | `PUT /api/v1/admin/users/{id}` | Administrator | Updates user; revokes sessions if deactivated |
 | | `GET /api/v1/admin/scoring-configs` | Authenticated | Versioned threshold history |
+| | `POST /api/v1/admin/scoring-configs/preview-impact` | Administrator | Read-only what-if simulation of band shifts across open findings |
 | | `PUT /api/v1/admin/scoring-configs` | Administrator | Publishes new version (preserves history) |
 | | `GET /api/v1/admin/escalation-policy` | Authenticated | Active CAPA overdue escalation thresholds |
 | | `PUT /api/v1/admin/escalation-policy` | Administrator | Updates Tier 1 / Tier 2 / reminder lead days |
@@ -59,6 +60,10 @@ Health checks (Anonymous): `GET /health/live` · `GET /health/ready`
 | | `POST /api/v1/actions/{id}/assign\|cancel` | Admin, RiskEng, FacMgr | Audited transition + notifications |
 | | `POST /api/v1/actions/{id}/start\|progress\|complete\|comments` | Scoped non-Management | Maintenance scoped strictly to assigned actions |
 | | `POST /api/v1/actions/{id}/verify\|reject\|reopen` | Admin, RiskEng | Independent closure verification (`409` if prerequisite incomplete) |
+| **Impairments** | `GET /api/v1/impairments` | Scoped | Filters: facility, status, `overdueOnly`, search |
+| | `GET /api/v1/impairments/{id}` | Scoped | Single Red-Tag permit with allowed next states |
+| | `POST /api/v1/impairments` | Admin, RiskEng, FacMgr | Creates `Scheduled` or immediately `Active` permit (`Critical` alert if no fire watch) |
+| | `POST /api/v1/impairments/{id}/activate\|restore\|cancel` | Admin, RiskEng, FacMgr | State-machine transitions (`409` invalid) + audit + alerts |
 | **Notifications** | `GET /api/v1/notifications` | Authenticated | Own inbox (paginated + `unreadCount`) |
 | | `GET /api/v1/notifications/unread-count` | Authenticated | Lightweight unread badge poll |
 | | `POST /api/v1/notifications/{id}/read` | Authenticated | Marks own notification read (`404` other users/tenants) |
@@ -78,6 +83,6 @@ Health checks (Anonymous): `GET /health/live` · `GET /health/ready`
 | | `GET /api/v1/reports/asset-maintenance` | Scoped | Asset condition, overdue PM & service log PDF |
 | | `GET /api/v1/reports/historical-comparison` | Scoped | Current vs prior window (`?windowDays=90&format=pdf\|csv`) |
 | | `GET /api/v1/reports/inspections/{inspectionId}` | Scoped | PDF download |
-| **Audit Logs** | `GET /api/v1/audit-logs` | Administrator | Append-only paginated audit trail (`403` others) |
+| **Audit Logs** | `GET /api/v1/audit-logs` | Administrator | Append-only paginated audit trail (case-insensitive `actionType`; `403` others) |
 
 Sample HTTP requests are included in `src/RiskOps.Api/RiskOps.Api.http`.

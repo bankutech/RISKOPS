@@ -73,12 +73,14 @@ Facility → Asset Inventory → Digital Inspection → Risk Finding (Server 5×
 | **Organization & Facilities** | Multi-tenant organizations, facility registry (type, status, floor area, year built, occupants, operations), site manager assignment, full Edit/Delete modals with `rowversion` concurrency, dedicated facility overview with risk snapshot & audit feed |
 | **Asset Inventory** | 7 industrial categories (Electrical, Fire Protection, Machinery, Water, Storage, Emergency, Building), server-side search/filter/sort/pagination, criticality & status tracking, maintenance activity logging, full Edit/Delete modals, linked inspection & risk history |
 | **Digital Inspections** | Custom reusable inspection templates (CRUD + soft-deactivate), auto-populated loss-prevention checklists, facility asset multi-select scoping, optional recurring schedule (7–365 days; approving auto-spawns next `Draft` cycle once), `Idempotency-Key` deduplication, per-item evaluation, direct risk creation from failed items, enforced lifecycle with mandatory rework justification |
-| **Risk Register & Engine** | Versioned 5×5 `Likelihood × Severity` scoring engine, narrative score explanation + non-actuarial disclaimer, append-only reassessment trail, residual risk reduction delta badge (e.g., `20 → 3 (-85%)`), matrix drill-down filtering, formula-safe CSV export |
-| **Corrective Actions (CAPA)** | Linked to findings, optional prerequisite dependency (`dependsOnActionId` blocks verification with `409` until prerequisite completes), assignment, priority, due dates, progress tracking (0–100%), technical comments, evidence uploads, independent verification/rejection/reopen/cancellation workflow, **configurable per-org overdue escalation policy** (Tiers 1–3) via background worker |
+| **Risk Register & Engine** | Versioned 5×5 `Likelihood × Severity` scoring engine, **dry-run Threshold Impact Preview (`POST /admin/scoring-configs/preview-impact`)** showing band shifts before publishing, narrative score explanation + non-actuarial disclaimer, append-only reassessment trail, residual risk reduction delta badge (e.g., `20 → 3 (-85%)`), matrix drill-down filtering, formula-safe CSV export |
+| **Fire-Protection Impairments (Red-Tag Permits)** | Dedicated `/impairments` workflow tracking temporary outages of sprinklers, fire pumps, alarms, and utilities (`Scheduled → Active → Restored` / `Cancelled`), linked facility & asset, fire-watch tracking, compensatory precautions, overdue detection, automatic `Critical` alert notifications when activated without fire watch, and active-permit banner on `Overview` |
+| **Corrective Actions (CAPA)** | Linked to findings, optional prerequisite dependency (`dependsOnActionId` blocks verification with `409` until prerequisite completes), assignment, priority, due dates, progress tracking (0–100%), technical comments, evidence uploads, independent verification/rejection/reopen/cancellation workflow, **configurable per-org overdue escalation policy** (Tiers 1–3, reflected live on the actions header) via background worker |
 | **In-App Notifications** | Live unread bell badge & drawer, per-category user preferences, click-to-navigate (`/`-validated relative links), mark read / mark all read, auto-alerts on inspection/CAPA assignments, submissions, reviews, and escalations, plus Admin organization-wide announcements |
 | **Executive Dashboard & Analytics** | Live database KPIs, **Facility Risk Rankings** (weighted exposure index + disclaimer), **Reassessment Recommendations** (post-CAPA & >60d High/Critical), Inspection Completion %, CAPA On-Time Closure %, Avg Score Reduction %, Overdue PM Assets, interactive 5×5 matrix heatmap, facility comparison, 6-month trend, urgent overdue table, recent audit stream, context-aware PDF button (`Portfolio Executive PDF` ↔ `Facility Risk PDF`) |
 | **Reports & Exports** | Server-side QuestPDF reports (`Facility Risk`, `Executive Summary`, `Inspection`, `Corrective Actions`, `Overdue Actions`, **`Asset Maintenance & Lifecycle`**, **`Historical Comparison`**) under a bounded concurrency gate, plus formula-safe CSV exports (`Risk Register`, `Corrective Actions`, `Historical Comparison`) |
-| **Audit & Administration** | Immutable append-only audit trail with JSON before/after inspection (Admin-only, recursive secret redaction), user/role/site management, org profile editor, self-service Change Password modal, versioned risk scoring thresholds, **CAPA escalation policy**, **inspection template builder**, and **announcement broadcaster** |
+| **Audit & Administration** | Immutable append-only audit trail with JSON before/after inspection, copyable JSON payloads, case-insensitive action filtering (Admin-only, recursive secret redaction), user/role/site management, org profile editor, self-service Change Password modal (with `SecurityStamp` rotation), versioned risk scoring thresholds + **what-if Impact Preview**, **CAPA escalation policy**, **inspection template builder (create/edit/deactivate)**, and **announcement broadcaster** |
+| **Power-User UX** | Zero-dependency **`Ctrl+K` Command Palette** (native `<dialog>`) searching authorized routes + live facilities/assets/inspections/risks/actions, URL-synced filters across all 6 list pages, copyable error `Reference ID`, and clean **`@media print` field summaries** on inspection & risk detail pages |
 
 ![RiskOps Risk Finding Detail with Explainable Score Breakdown](docs/screenshots/risk-detail.png)
 
@@ -104,9 +106,9 @@ All access boundaries are enforced server-side via ASP.NET Core Identity roles, 
 |---|---|
 | **Frontend** | React 19, TypeScript 5.8 (strict mode), Vite 6.4, React Router v7, TanStack Query v5, Recharts 2.15, Lucide Icons, custom CSS design system (`tokens.css`, `global.css`) |
 | **Backend** | C#, ASP.NET Core 10.0 LTS Web API, Entity Framework Core 10.0.16, LINQ, FluentValidation 12.2.0, ASP.NET Core Identity, JWT Bearer + rotating `HttpOnly` refresh cookies, native OpenAPI 3.1 + Swagger UI, QuestPDF 2026.9.2 (Community License), Serilog, `Azure.Identity 1.21.0`, `Azure.Storage.Blobs 12.30.2` |
-| **Database** | Microsoft SQL Server / Azure SQL Database (Code-First EF Core migrations `001`–`004`, `rowversion`, `CHECK` constraints, `ON DELETE NO ACTION` FKs, composite/unique indexes) |
+| **Database** | Microsoft SQL Server / Azure SQL Database (Code-First EF Core migrations `001`–`005`, `rowversion`, `CHECK` constraints, `ON DELETE NO ACTION` FKs, composite/unique indexes) |
 | **Cloud Target** | Microsoft Azure Bicep (`infra/main.bicep`): App Service (Linux `.NET 10`, System-Assigned Managed Identity), Azure Key Vault (RBAC + purge protection), Azure SQL Database, private Blob Storage (RBAC + 14-day soft delete), Application Insights + Log Analytics, Static Web Apps (`Standard` + Linked Backend) |
-| **Quality & DevOps** | xUnit, `WebApplicationFactory`, Vitest 5.1.2, React Testing Library, Playwright (headless Edge E2E), GitHub Actions CI (`sqlserver-smoke`, `docker`, `bicep`, NuGet/npm audits), manual OWASP ZAP baseline workflow |
+| **Quality & DevOps** | xUnit, `WebApplicationFactory`, Vitest 5.1.2, React Testing Library, Playwright (headless Edge E2E), GitHub Actions CI (`sqlserver-smoke` with live API boot + PDF check, **`e2e` Playwright Chromium**, `docker`, `bicep`, NuGet/npm audits), manual OWASP ZAP baseline workflow |
 | **AI / ML** | **None.** Risk scores and escalations are 100% deterministic, auditable engineering rules. |
 
 ---
@@ -206,16 +208,16 @@ Mapped against OWASP Top 10 (2021) in [docs/SECURITY.md](docs/SECURITY.md):
 
 ## 12. Database Design
 
-Defined via EF Core 10 Code-First in `RiskOpsDbContext` with 4 migrations (`001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `003_AddIdempotencyRecords.sql`, `004_AddEnterpriseFeatures.sql`, combined `full_idempotent.sql`):
+Defined via EF Core 10 Code-First in `RiskOpsDbContext` with 5 migrations (`001_InitialCreate.sql`, `002_AddPerformanceIndexes.sql`, `003_AddIdempotencyRecords.sql`, `004_AddEnterpriseFeatures.sql`, `005_AddImpairmentPermits.sql`, combined `full_idempotent.sql`):
 
-- **23 domain & identity tables** (core 18 tables + `Notifications`, `NotificationPreferences`, `InspectionTemplates`, `InspectionTemplateItems`, `EscalationPolicies`, plus `Inspections` recurrence/template columns and `CorrectiveActions.DependsOnActionId`).
+- **24 domain & identity tables** (core 18 tables + `Notifications`, `NotificationPreferences`, `InspectionTemplates`, `InspectionTemplateItems`, `EscalationPolicies`, **`ImpairmentPermits`**, plus `Inspections` recurrence/template columns and `CorrectiveActions.DependsOnActionId`).
 - **Integrity:** SQL Server `rowversion` optimistic concurrency, `CHECK` constraints (`Likelihood/Severity 1..5`, `Score = L * S`, `Progress 0..100`, `Escalation 0..3`, `Recurrence 7..365`, `EscalationPolicy Tier1/Tier2/Reminder`), `ON DELETE NO ACTION` cross-entity & self-referencing FKs (prevents Error 1785 multiple cascade paths), tenant-scoped unique indexes, and UTC `datetime2` timestamps. See [docs/database.md](docs/database.md).
 
 ---
 
 ## 13. Reporting & Analytics
 
-- **Interactive Analytics:** `Overview` and `Analytics` pages render live SQL aggregations (KPIs, facility risk rankings, reassessment recommendations, 5×5 matrix drill-down, facility comparison, category breakdown, 6-month trend) with facility/date filters, `AbortSignal` cancellation, and route-level lazy loading keeping the **`407.45 kB` Recharts chunk** off non-chart routes (`index` bundle **`260.27 kB` / `79.69 kB` gzip**).
+- **Interactive Analytics:** `Overview` and `Analytics` pages render live SQL aggregations (KPIs, facility risk rankings, reassessment recommendations, 5×5 matrix drill-down, facility comparison, category breakdown, 6-month trend) with facility/date filters, `AbortSignal` cancellation, and route-level lazy loading keeping the **`407.45 kB` Recharts chunk** off non-chart routes (`index` bundle **`266.46 kB` / `81.34 kB` gzip**).
 - **Server-Side PDF & CSV:** 7 QuestPDF report types (incl. `Asset Maintenance & Lifecycle` and `Historical Comparison`) under `SemaphoreSlim(3, 3)` with a 10-second timeout (`503 Retry-After: 5`) + formula-injection-neutralized CSV exports (`Risk Register`, `Corrective Actions`, `Historical Comparison`). On `Overview`, selecting a specific facility dynamically switches the report button from **`Portfolio Executive PDF`** to **`Facility Risk PDF`**.
 
 ![RiskOps Analytics & Risk Intelligence](docs/screenshots/analytics.png)
@@ -225,7 +227,7 @@ Defined via EF Core 10 Code-First in `RiskOpsDbContext` with 4 migrations (`001_
 ## 14. Infrastructure & Deployment Architecture
 
 - **Azure Bicep (`infra/main.bicep`):** Linux App Service (`.NET 10`, `clientAffinityEnabled: false`, `http20Enabled: true`, `alwaysOn: true`, System-Assigned Managed Identity), Azure Key Vault (RBAC, 90d soft delete, purge protection, `@Microsoft.KeyVault` secret refs), Azure SQL Database (Basic, TLS 1.2+, TDE, automated PITR backups), private Blob Storage (`allowSharedKeyAccess: false`, RBAC `Storage Blob Data Contributor`, **14-day blob & container soft delete**), Application Insights + Log Analytics, and Static Web Apps (`Standard` SKU + `linkedBackends` for same-origin `/api/*`).
-- **Container & CI/CD:** Multi-stage non-root [Dockerfile](Dockerfile) (`curl` healthcheck + QuestPDF Linux font libraries) with [.dockerignore](.dockerignore). [ci.yml](.github/workflows/ci.yml) runs Release build/test/publish, NuGet & npm vulnerability gates, a **SQL Server 2022 service container** running `full_idempotent.sql` twice, `az bicep build`, and Docker image build + non-root `/health/live` smoke check on GitHub's temporary runners (no local Docker required). A manual-only [dast-zap.yml](.github/workflows/dast-zap.yml) workflow supports staging OWASP ZAP baseline scans.
+- **Container & CI/CD:** Multi-stage non-root [Dockerfile](Dockerfile) (`curl` healthcheck + QuestPDF Linux font libraries) with [.dockerignore](.dockerignore). [ci.yml](.github/workflows/ci.yml) runs Release build/test/publish, NuGet & npm vulnerability gates, a **SQL Server 2022 service container** running `full_idempotent.sql` twice + **live `RiskOps.Api` boot (`/health/ready`, JWT login, `/analytics/intelligence`, `/impairments`, and QuestPDF `%PDF` verification)**, **Playwright Chromium E2E**, `az bicep build`, and Docker image build + non-root `/health/live` smoke check on GitHub's temporary runners (no local Docker required). A manual-only [dast-zap.yml](.github/workflows/dast-zap.yml) workflow supports staging OWASP ZAP baseline scans.
 
 ---
 
@@ -235,12 +237,12 @@ Defined via EF Core 10 Code-First in `RiskOpsDbContext` with 4 migrations (`001_
 
 | Check | Result |
 |---|---|
-| `dotnet build RiskOps.sln -c Release` | **0 warnings, 0 errors** (`10.44 s`) |
-| `RiskOps.Tests.Unit` (xUnit, Release) | **62 / 62 passed** (`2 s`, incl. escalation policy, prerequisite & recurrence rules) |
-| `RiskOps.Tests.Integration` (xUnit, Release, SQLite in-memory) | **27 / 27 passed** (`15 s`, incl. notifications, templates, recurrence, dependency `409`, intelligence & new reports) |
-| `frontend` `tsc -b && vite build` | **0 errors** (`4.67 s`, `260.27 kB` entry JS / `79.69 kB` gzip) |
-| `frontend` Vitest `v5.1.2` | **11 / 11 passed** (`5.36 s`, incl. `NotificationCenter` badge & mark-all-read) |
-| `frontend` Playwright E2E (headless Edge, 16 routes + 5-role workflow) | **3 / 3 passed** (`55.2 s`, full Admin → FacilityManager → RiskEngineer → MaintenanceEngineer → Management lifecycle) |
+| `dotnet build RiskOps.sln -c Release` | **0 warnings, 0 errors** (`5.40 s`) |
+| `RiskOps.Tests.Unit` (xUnit, Release) | **68 / 68 passed** (`2 s`, incl. `ImpairmentWorkflow`, escalation policy, prerequisite & recurrence rules) |
+| `RiskOps.Tests.Integration` (xUnit, Release, SQLite in-memory) | **30 / 30 passed** (`18 s`, incl. scoring impact preview, Red-Tag permit lifecycle/alerts/isolation, `SecurityStamp` rotation, case-insensitive audit filter) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`5.45 s`, `266.46 kB` entry JS / `81.34 kB` gzip) |
+| `frontend` Vitest `v5.1.2` | **13 / 13 passed** (`5.25 s`, incl. `CommandPalette` `Ctrl+K` RBAC & `ScoringImpactPreview` card) |
+| `frontend` Playwright E2E (headless Edge, 17 routes + 5-role + Red-Tag) | **4 / 4 passed** (`1.1 m`, URL filter reload, `Ctrl+K`, Preview Impact, Edit Template, a11y checks, Red-Tag permit lifecycle) |
 | Dependency audits (NuGet transitive + `npm audit`) | **0 NuGet CVEs (6 projects) · 0 npm vulnerabilities** |
 
 ### Known Limitations & Unverified Infrastructure
@@ -265,7 +267,7 @@ dotnet run --project src/RiskOps.Api
 cd frontend && npm ci && npm run dev
 ```
 
-*(Local Playwright E2E runs without Docker or SQL Server via the isolated test-only `tests/RiskOps.E2eHost`: `cd frontend && npm run test:e2e`.)*
+*(Quick reviewer demo without Docker or SQL Server: run `.\scripts\start-demo.ps1` to launch the isolated test-only `tests/RiskOps.E2eHost` sandbox + Vite UI with sample credentials printed in terminal. Playwright E2E: `cd frontend && npm run test:e2e`. See [CONTRIBUTING.md](CONTRIBUTING.md) for stack guardrails & PR checklist.)*
 
 | Document | Contents |
 |---|---|

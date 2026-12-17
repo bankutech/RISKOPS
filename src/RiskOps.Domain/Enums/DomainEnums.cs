@@ -183,7 +183,8 @@ public enum NotificationType
     ActionVerified = 6,
     ActionReopened = 7,
     ActionEscalated = 8,
-    Announcement = 9
+    Announcement = 9,
+    ImpairmentAlert = 10
 }
 
 public enum NotificationSeverity
@@ -191,4 +192,12 @@ public enum NotificationSeverity
     Info = 1,
     Warning = 2,
     Critical = 3
+}
+
+public enum ImpairmentStatus
+{
+    Scheduled = 1,
+    Active = 2,
+    Restored = 3,
+    Cancelled = 4
 }

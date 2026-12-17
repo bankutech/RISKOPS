@@ -1,8 +1,8 @@
 # RiskOps Database Schema (Microsoft SQL Server)
 
 The relational schema is defined via EF Core 10 Code-First in `RiskOpsDbContext` and emitted as:
-- Migrations: `*_InitialCreate.cs`, `*_AddPerformanceIndexes.cs`, `*_AddIdempotencyRecords.cs`, and `*_AddEnterpriseFeatures.cs` under `src/RiskOps.Infrastructure/Persistence/Migrations/`
-- Idempotent T-SQL scripts: `infra/sql/001_InitialCreate.sql`, `infra/sql/002_AddPerformanceIndexes.sql`, `infra/sql/003_AddIdempotencyRecords.sql`, `infra/sql/004_AddEnterpriseFeatures.sql`, and combined `infra/sql/full_idempotent.sql`
+- Migrations: `*_InitialCreate.cs`, `*_AddPerformanceIndexes.cs`, `*_AddIdempotencyRecords.cs`, `*_AddEnterpriseFeatures.cs`, and `*_AddImpairmentPermits.cs` under `src/RiskOps.Infrastructure/Persistence/Migrations/`
+- Idempotent T-SQL scripts: `infra/sql/001_InitialCreate.sql`, `infra/sql/002_AddPerformanceIndexes.sql`, `infra/sql/003_AddIdempotencyRecords.sql`, `infra/sql/004_AddEnterpriseFeatures.sql`, `infra/sql/005_AddImpairmentPermits.sql`, and combined `infra/sql/full_idempotent.sql`
 
 ## Entity-Relationship Diagram
 
@@ -38,12 +38,14 @@ erDiagram
     Inspections ||--o| Inspections : spawns_next_cycle
     CorrectiveActions ||--o| CorrectiveActions : depends_on
     Organizations ||--o| EscalationPolicies : tunes
+    Facilities ||--o{ ImpairmentPermits : tags
+    Assets ||--o{ ImpairmentPermits : impaired_by
 ```
 
 ## Key Relational Integrity Rules
 
 1. **SQL Server Cascade Path Safety:** Cross-entity foreign keys explicitly specify `DeleteBehavior.Restrict` (`ON DELETE NO ACTION`) to eliminate SQL Server Error 1785 multiple-cascade-path failures. True owned child tables (`InspectionAssets`, `InspectionItems`, `AssetMaintenanceRecords`, `ActionComments`) cascade from their single parent.
-2. **Optimistic Concurrency:** `Facilities`, `Assets`, `Inspections`, `RiskFindings`, and `CorrectiveActions` expose native SQL Server `rowversion` tokens. Updates pass `rowVersion` back and fail cleanly with HTTP `409 Conflict` when stale.
+2. **Optimistic Concurrency:** `Facilities`, `Assets`, `Inspections`, `RiskFindings`, `CorrectiveActions`, and `ImpairmentPermits` expose native SQL Server `rowversion` tokens. Updates pass `rowVersion` back and fail cleanly with HTTP `409 Conflict` when stale.
 3. **Domain `CHECK` Constraints (SQL Server):**
    - `CK_RiskFindings_Likelihood`: `BETWEEN 1 AND 5`
    - `CK_RiskFindings_Severity`: `BETWEEN 1 AND 5`
@@ -57,8 +59,8 @@ erDiagram
    - `CK_EscalationPolicies_Reminder`: `BETWEEN 0 AND 30`
 4. **Unique Constraints & Indexes:**
    - Unique `Organizations(Code)`, `RefreshTokens(TokenHash)`, `IdempotencyRecords(OrganizationId, UserId, RouteKey, IdempotencyKey)`, `NotificationPreferences(OrganizationId, UserId)`, `EscalationPolicies(OrganizationId)`, and `InspectionTemplates(OrganizationId, Name)`
-   - Tenant-scoped unique codes: `(OrganizationId, Code)`, `(OrganizationId, AssetTag)`, `(OrganizationId, InspectionNumber)`, `(OrganizationId, FindingCode)`, `(OrganizationId, ActionCode)`, `(OrganizationId, Version)`
-   - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, `(Status, DueDate, IsOverdue)`, `(ExpiresAt, RevokedAt)`, `IdempotencyRecords(CreatedAt)`, `Notifications(OrganizationId, RecipientUserId, IsRead, CreatedAt)`, `InspectionTemplates(OrganizationId, IsActive, InspectionType)`, `InspectionTemplateItems(OrganizationId, TemplateId, SortOrder)`, `Inspections(TemplateId)`, `Inspections(SpawnedNextInspectionId)`, `CorrectiveActions(DependsOnActionId)`, and `(OrganizationId, OccurredAt)`.
+   - Tenant-scoped unique codes: `(OrganizationId, Code)`, `(OrganizationId, AssetTag)`, `(OrganizationId, InspectionNumber)`, `(OrganizationId, FindingCode)`, `(OrganizationId, ActionCode)`, `(OrganizationId, PermitCode)`, `(OrganizationId, Version)`
+   - Performance composite indexes on `(OrganizationId, FacilityId, CurrentLevel, Status)`, `(OrganizationId, FacilityId, Status, DueDate)`, `(OrganizationId, FacilityId, Status, ExpectedRestoreAt)`, `(OrganizationId, AssignedToUserId, Status)`, `(OrganizationId, IsOverdue, EscalationLevel)`, `(Status, DueDate, IsOverdue)`, `(ExpiresAt, RevokedAt)`, `IdempotencyRecords(CreatedAt)`, `Notifications(OrganizationId, RecipientUserId, IsRead, CreatedAt)`, `InspectionTemplates(OrganizationId, IsActive, InspectionType)`, `InspectionTemplateItems(OrganizationId, TemplateId, SortOrder)`, `Inspections(TemplateId)`, `Inspections(SpawnedNextInspectionId)`, `CorrectiveActions(DependsOnActionId)`, and `(OrganizationId, OccurredAt)`.
 5. **UTC Timestamps:** Every `datetime2` timestamp is normalized and stored in UTC.
 6. **Multi-Tenant Query Filters:** Every tenant entity defines an EF Core global query filter on `OrganizationId == CurrentOrgId` (fails closed to empty GUID when unauthenticated).
 7. **Data Retention & Privacy Governance:**

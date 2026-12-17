@@ -44,6 +44,7 @@ public sealed class RiskOpsDbContext
     public DbSet<InspectionTemplate> InspectionTemplates => Set<InspectionTemplate>();
     public DbSet<InspectionTemplateItem> InspectionTemplateItems => Set<InspectionTemplateItem>();
     public DbSet<EscalationPolicy> EscalationPolicies => Set<EscalationPolicy>();
+    public DbSet<ImpairmentPermit> ImpairmentPermits => Set<ImpairmentPermit>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -495,6 +496,33 @@ public sealed class RiskOpsDbContext
             e.HasOne<Organization>()
                 .WithMany()
                 .HasForeignKey(p => p.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Fire-Protection Impairment Permits (Red-Tag Permits)
+        builder.Entity<ImpairmentPermit>(e =>
+        {
+            e.ToTable("ImpairmentPermits");
+            e.Property(p => p.PermitCode).HasMaxLength(40).IsRequired();
+            e.Property(p => p.SystemAffected).HasMaxLength(160).IsRequired();
+            e.Property(p => p.Reason).HasMaxLength(1500).IsRequired();
+            e.Property(p => p.FireWatchOwner).HasMaxLength(120);
+            e.Property(p => p.Precautions).HasMaxLength(2000).IsRequired();
+            e.Property(p => p.RestorationNotes).HasMaxLength(1500);
+            e.Property(p => p.CancellationReason).HasMaxLength(1000);
+            ConfigureRowVersion(e.Property(p => p.RowVersion), isSqlServer);
+            e.HasIndex(p => new { p.OrganizationId, p.PermitCode }).IsUnique();
+            e.HasIndex(p => new { p.OrganizationId, p.FacilityId, p.Status, p.ExpectedRestoreAt });
+            e.HasQueryFilter(p => p.OrganizationId == CurrentOrgId);
+
+            e.HasOne(p => p.Facility)
+                .WithMany()
+                .HasForeignKey(p => p.FacilityId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            e.HasOne(p => p.Asset)
+                .WithMany()
+                .HasForeignKey(p => p.AssetId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 

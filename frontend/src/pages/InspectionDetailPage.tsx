@@ -155,11 +155,14 @@ export function InspectionDetailPage() {
         </div>
 
         <div className="page-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              downloadAuthorizedFile(`/api/v1/reports/inspections/${data.id}`, `${data.inspectionNumber}.pdf`)
+            <button type="button" className="btn btn-sm" onClick={() => window.print()}>
+              Print Summary
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                downloadAuthorizedFile(`/api/v1/reports/inspections/${data.id}`, `${data.inspectionNumber}.pdf`)
                 .catch((err) => notify(err instanceof Error ? err.message : 'PDF download failed.', 'error'));
             }}
           >

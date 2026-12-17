@@ -17,7 +17,7 @@ async function login(page: Page, email: string, password = DEMO_PW) {
 }
 
 test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
-  test('validates login, traverses all 16 routes without errors, checks Overview PDF toggle, and captures desktop/mobile screenshots', async ({ page }) => {
+  test('validates login, traverses all 17 routes without errors, checks Overview PDF toggle, Command Palette, a11y, and captures desktop/mobile screenshots', async ({ page }) => {
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     const failedResponses: string[] = [];
@@ -100,9 +100,21 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
 
     await page.getByRole('link', { name: 'Corrective Actions', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Corrective Actions' })).toBeVisible();
+    // URL filter persistence check
+    const overdueCheckbox = page.getByLabel('Overdue Only');
+    await overdueCheckbox.check();
+    await expect(page).toHaveURL(/overdueOnly=true/);
+    await page.reload();
+    await expect(page.getByLabel('Overdue Only')).toBeChecked();
+    await page.getByLabel('Overdue Only').uncheck();
     const firstActionLink = page.locator('table.data-table tbody tr a').first();
     await firstActionLink.click();
     await expect(page.getByRole('heading', { name: /Status Transition History/ })).toBeVisible();
+
+    await page.getByRole('link', { name: 'Impairments', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /Fire-Protection Impairments/ })).toBeVisible();
+    await expect(page.locator('table.data-table tbody tr').first()).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'impairments.png'), fullPage: true });
 
     await page.getByRole('link', { name: 'Analytics' }).click();
     await expect(page.getByRole('heading', { name: 'Analytics & Exposure Trends' })).toBeVisible();
@@ -120,6 +132,35 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
 
     await page.getByRole('link', { name: 'Administration' }).click();
     await expect(page.getByRole('heading', { name: 'Administration' })).toBeVisible();
+    // Test Scoring Impact Preview simulation
+    await page.getByRole('tab', { name: 'Scoring & Escalation' }).click();
+    await page.getByLabel('High Band Max (Critical = High+1..25)').fill('12');
+    await page.getByRole('button', { name: 'Preview Impact' }).click();
+    await expect(page.getByText(/Threshold Impact Simulation/)).toBeVisible();
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'scoring-preview.png'), fullPage: true });
+
+    // Lightweight a11y + Ctrl+K Command Palette quick-jump + Esc close
+    await expect(page.locator('a.skip-link')).toHaveCount(1);
+    const unnamedButtons = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('button')).filter((b) => {
+        const style = window.getComputedStyle(b);
+        if (style.display === 'none' || style.visibility === 'hidden' || b.getClientRects().length === 0) return false;
+        const name = (b.getAttribute('aria-label') || b.textContent || '').trim();
+        return name.length === 0;
+      }).length,
+    );
+    expect(unnamedButtons).toBe(0);
+    await page.keyboard.press('Control+k');
+    const cmdDialog = page.getByRole('dialog', { name: 'Quick jump command palette' });
+    await expect(cmdDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(cmdDialog).not.toBeVisible();
+    await page.keyboard.press('Control+k');
+    await expect(cmdDialog).toBeVisible();
+    await cmdDialog.getByLabel(/Search pages, facilities/).fill('impair');
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'command-palette.png') });
+    await cmdDialog.getByRole('button', { name: 'Red-Tag Impairments' }).click();
+    await expect(page).toHaveURL('/impairments');
 
     // Responsive mobile viewport (390x844) drawer + overflow check
     await page.setViewportSize({ width: 390, height: 844 });
@@ -247,6 +288,12 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
     await page.getByLabel('Criterion 1 prompt').fill('Verify deluge relief valve setpoint matches hydraulic placard.');
     await page.getByRole('button', { name: 'Save Template' }).click();
     await expect(page.getByText(tplName)).toBeVisible();
+    // Verify Edit Template modal updates via PUT /api/v1/inspections/templates/{id}
+    const tplRow = page.locator('table.data-table tbody tr', { hasText: tplName });
+    await tplRow.getByRole('button', { name: 'Edit' }).click();
+    await page.getByLabel('Description').fill('Updated checklist description via E2E.');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByText('Updated checklist description via E2E.')).toBeVisible();
 
     await page.getByRole('tab', { name: 'Announcements' }).click();
     await page.getByLabel('Announcement Title *').fill(annTitle);
@@ -382,5 +429,31 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
       csvCard.getByRole('button', { name: 'Download CSV' }).click(),
     ]);
     expect(csvDownload.suggestedFilename()).toContain('.csv');
+  });
+
+  test('issues, activates, and restores a Red-Tag fire-protection impairment permit', async ({ page }) => {
+    await login(page, 'admin@apexindustrial.demo');
+    await page.goto('/impairments');
+    await page.getByRole('button', { name: 'Issue Red-Tag Permit' }).click();
+    const sysName = `E2E Foam Riser ${Date.now().toString().slice(-5)}`;
+    await page.getByLabel('Protection System Affected *').fill(sysName);
+    await page.getByLabel('Reason for Impairment *').fill('Planned deluge valve gasket overhaul.');
+    await page.getByLabel('Compensatory Precautions *').fill('Hot work permit suspended; portable CO2 extinguishers staged.');
+    await page.getByLabel('Continuous Fire Watch Assigned').uncheck();
+    await page.getByLabel(/Activate Red-Tag immediately/).uncheck();
+    await page.getByRole('button', { name: 'Issue Permit' }).click();
+
+    const row = page.locator('table.data-table tbody tr', { hasText: sysName });
+    await expect(row).toBeVisible();
+    await expect(row.getByText('Scheduled')).toBeVisible();
+    await expect(row.getByText('No Fire Watch')).toBeVisible();
+
+    await row.getByRole('button', { name: 'Activate' }).click();
+    await expect(row.getByText('Active')).toBeVisible();
+
+    await row.getByRole('button', { name: 'Restore' }).click();
+    await page.getByLabel('Restoration Verification Notes *').fill('Gasket replaced, hydro-test passed, control valve locked open.');
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(row.getByText('Restored', { exact: true })).toBeVisible();
   });
 });

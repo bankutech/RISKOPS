@@ -186,6 +186,9 @@ export function RiskDetailPage() {
         </div>
 
         <div className="page-actions" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-sm" onClick={() => window.print()}>
+            Print Summary
+          </button>
           {canAssess && (
             <>
               <button

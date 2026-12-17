@@ -145,3 +145,64 @@ public sealed record RiskIntelligenceDto(
     IReadOnlyList<FacilityRiskRankingDto> FacilityRankings,
     IReadOnlyList<ReassessmentRecommendationDto> ReassessmentRecommendations,
     string IndexDisclaimer);
+
+// Risk Scoring Threshold What-If Impact Preview
+public sealed record ScoringBandShiftDto(
+    RiskLevel FromLevel,
+    RiskLevel ToLevel,
+    int Count);
+
+public sealed record ScoringImpactPreviewDto(
+    int CurrentConfigVersion,
+    int TotalOpenFindingsEvaluated,
+    int UnchangedCount,
+    int EscalatedCount,
+    int DowngradedCount,
+    IReadOnlyList<ScoringBandShiftDto> Shifts);
+
+// Fire-Protection Impairment (Red-Tag Permit)
+public sealed record ImpairmentPermitDto(
+    Guid Id,
+    string PermitCode,
+    Guid FacilityId,
+    string FacilityCode,
+    string FacilityName,
+    Guid? AssetId,
+    string? AssetTag,
+    string? AssetName,
+    string SystemAffected,
+    string Reason,
+    ImpairmentStatus Status,
+    bool FireWatchAssigned,
+    string? FireWatchOwner,
+    string Precautions,
+    DateTime ScheduledStartAt,
+    DateTime ExpectedRestoreAt,
+    DateTime? ActivatedAt,
+    DateTime? RestoredAt,
+    string? RestorationNotes,
+    DateTime? CancelledAt,
+    string? CancellationReason,
+    Guid CreatedByUserId,
+    string CreatedByName,
+    Guid? RestoredByUserId,
+    string? RestoredByName,
+    bool IsOverdue,
+    IReadOnlyList<ImpairmentStatus> AllowedNextStates,
+    string RowVersion,
+    DateTime CreatedAt);
+
+public sealed record CreateImpairmentPermitRequest(
+    Guid FacilityId,
+    Guid? AssetId,
+    string SystemAffected,
+    string Reason,
+    bool FireWatchAssigned,
+    string? FireWatchOwner,
+    string Precautions,
+    DateTime ScheduledStartAt,
+    DateTime ExpectedRestoreAt,
+    bool ActivateImmediately = false);
+
+public sealed record RestoreImpairmentRequest(string RestorationNotes);
+public sealed record CancelImpairmentRequest(string Reason);

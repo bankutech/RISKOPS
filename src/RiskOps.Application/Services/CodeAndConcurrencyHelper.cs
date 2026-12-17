@@ -242,4 +242,17 @@ public static class CodeAndConcurrencyHelper
             .FirstOrDefaultAsync(ct);
         return NextFormattedCode(prefix, latest);
     }
+
+    public static async Task<string> NextImpairmentCodeAsync(IRiskOpsDbContext db, Guid orgId, int year, CancellationToken ct)
+    {
+        var prefix = $"IMP-{year}";
+        var fullPrefix = $"{prefix}-";
+        var latest = await db.ImpairmentPermits.AsNoTracking()
+            .Where(p => p.OrganizationId == orgId && p.PermitCode.StartsWith(fullPrefix))
+            .OrderByDescending(p => p.PermitCode.Length)
+            .ThenByDescending(p => p.PermitCode)
+            .Select(p => p.PermitCode)
+            .FirstOrDefaultAsync(ct);
+        return NextFormattedCode(prefix, latest);
+    }
 }

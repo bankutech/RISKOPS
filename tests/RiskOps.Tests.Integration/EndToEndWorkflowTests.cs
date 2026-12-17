@@ -928,4 +928,146 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         var hcCsv = await engClient.GetStringAsync("/api/v1/reports/historical-comparison?windowDays=90&format=csv");
         Assert.StartsWith("FacilityCode,FacilityName,WindowDays,", hcCsv);
     }
+
+    [Fact]
+    public async Task ScoringImpactPreview_ReturnsAccurateShiftsWithoutMutatingDb()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _1 = adminClient;
+        using var _2 = engClient;
+
+        // Non-admin rejected
+        var forbidden = await engClient.PostAsJsonAsync("/api/v1/admin/scoring-configs/preview-impact",
+            new UpdateRiskScoringConfigRequest(4, 9, 12, 13, 90, 60, 30, 7, "Should fail"));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        var beforeConfigs = await adminClient.GetFromJsonAsync<List<RiskScoringConfigDto>>("/api/v1/admin/scoring-configs", JsonOpts);
+        Assert.NotNull(beforeConfigs);
+        var activeVersionBefore = beforeConfigs[0].Version;
+
+        // Tighter High->Critical boundary (12 max high, 13..25 critical) should NOT mutate DB
+        var resp = await adminClient.PostAsJsonAsync("/api/v1/admin/scoring-configs/preview-impact",
+            new UpdateRiskScoringConfigRequest(4, 9, 12, 13, 90, 60, 30, 7, "What-if simulation"));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var preview = await resp.Content.ReadFromJsonAsync<ScoringImpactPreviewDto>(JsonOpts);
+        Assert.NotNull(preview);
+        Assert.Equal(activeVersionBefore, preview.CurrentConfigVersion);
+        Assert.True(preview.TotalOpenFindingsEvaluated > 0);
+        Assert.Equal(preview.TotalOpenFindingsEvaluated, preview.UnchangedCount + preview.EscalatedCount + preview.DowngradedCount);
+        Assert.Equal(preview.EscalatedCount + preview.DowngradedCount, preview.Shifts.Sum(s => s.Count));
+
+        // Invalid gap config rejected with 400
+        var bad = await adminClient.PostAsJsonAsync("/api/v1/admin/scoring-configs/preview-impact",
+            new UpdateRiskScoringConfigRequest(4, 9, 12, 15, 90, 60, 30, 7, "Gap 13-14"));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+
+        // Confirm zero mutation occurred
+        var afterConfigs = await adminClient.GetFromJsonAsync<List<RiskScoringConfigDto>>("/api/v1/admin/scoring-configs", JsonOpts);
+        Assert.NotNull(afterConfigs);
+        Assert.Equal(activeVersionBefore, afterConfigs[0].Version);
+        Assert.Equal(beforeConfigs.Count, afterConfigs.Count);
+    }
+
+    [Fact]
+    public async Task ImpairmentPermit_LifecycleAndAlerts_WorkWithTenantIsolation()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        var (meridianClient, _) = await LoginAsync("admin@meridianlogistics.demo");
+        using var _1 = adminClient;
+        using var _2 = engClient;
+        using var _3 = meridianClient;
+
+        var facs = await adminClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+        var facId = facs.Items[0].Id;
+
+        var start = DateTime.UtcNow;
+        var restore = start.AddHours(6);
+        var sysName = $"Deluge Header Test {Guid.NewGuid():N}"[..32];
+
+        // Create Active permit WITHOUT fire watch -> emits Critical notification
+        var createResp = await adminClient.PostAsJsonAsync("/api/v1/impairments",
+            new CreateImpairmentPermitRequest(
+                facId, null, sysName, "Valve seat replacement",
+                false, null, "Hot work suspended and extinguishers staged.",
+                start, restore, true));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var permit = await createResp.Content.ReadFromJsonAsync<ImpairmentPermitDto>(JsonOpts);
+        Assert.NotNull(permit);
+        Assert.StartsWith("IMP-", permit.PermitCode);
+        Assert.Equal(ImpairmentStatus.Active, permit.Status);
+        Assert.False(permit.FireWatchAssigned);
+
+        // Engineer receives Critical Red-Tag notification
+        var engNotifs = await engClient.GetFromJsonAsync<NotificationListResponse>("/api/v1/notifications?pageSize=20", JsonOpts);
+        Assert.NotNull(engNotifs);
+        Assert.Contains(engNotifs.Items, n => n.Title == $"Red-Tag Active: {permit.PermitCode}" && n.Severity == NotificationSeverity.Critical);
+
+        // Cross-tenant Meridian cannot view or restore Apex permit
+        Assert.Equal(HttpStatusCode.NotFound, (await meridianClient.GetAsync($"/api/v1/impairments/{permit.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await meridianClient.PostAsJsonAsync($"/api/v1/impairments/{permit.Id}/restore",
+            new RestoreImpairmentRequest("Cross-tenant attempt"))).StatusCode);
+
+        // Dashboard reflects active impairment count
+        var dash = await adminClient.GetFromJsonAsync<DashboardDto>($"/api/v1/analytics/dashboard?facilityId={facId}", JsonOpts);
+        Assert.NotNull(dash);
+        Assert.True(dash.ActiveImpairmentsCount >= 1);
+
+        // Restore permit -> Restored + Info notification
+        var restoreResp = await engClient.PostAsJsonAsync($"/api/v1/impairments/{permit.Id}/restore",
+            new RestoreImpairmentRequest("Valve reassembled, hydro-tested at 10 bar, locked open."));
+        Assert.Equal(HttpStatusCode.OK, restoreResp.StatusCode);
+        var restored = await restoreResp.Content.ReadFromJsonAsync<ImpairmentPermitDto>(JsonOpts);
+        Assert.NotNull(restored);
+        Assert.Equal(ImpairmentStatus.Restored, restored.Status);
+
+        // Invalid transition Restored -> Active returns 409 Conflict
+        Assert.Equal(HttpStatusCode.Conflict, (await adminClient.PostAsync($"/api/v1/impairments/{permit.Id}/activate", null)).StatusCode);
+
+        var adminNotifs = await adminClient.GetFromJsonAsync<NotificationListResponse>("/api/v1/notifications?pageSize=20", JsonOpts);
+        Assert.NotNull(adminNotifs);
+        Assert.Contains(adminNotifs.Items, n => n.Title == $"Protection Restored: {permit.PermitCode}" && n.Severity == NotificationSeverity.Info);
+    }
+
+    [Fact]
+    public async Task ChangePassword_UpdatesSecurityStamp_AndAuditFilterIsCaseInsensitive()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _1 = adminClient;
+
+        var email = $"stamp-{Guid.NewGuid():N}@apexindustrial.demo";
+        var initialPw = RiskOpsWebAppFactory.TestDemoPassword;
+        var createResp = await adminClient.PostAsJsonAsync("/api/v1/admin/users",
+            new CreateUserRequest(email, "Stamp Test User", "Engineer", initialPw, [RoleNames.RiskEngineer], []));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var createdUser = await createResp.Content.ReadFromJsonAsync<UserDto>(JsonOpts);
+        Assert.NotNull(createdUser);
+
+        string stampBefore;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+            stampBefore = (await db.Users.AsNoTracking().SingleAsync(u => u.Id == createdUser.Id)).SecurityStamp!;
+        }
+
+        var (userClient, _) = await LoginAsync(email);
+        using var _2 = userClient;
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await userClient.PostAsJsonAsync("/api/v1/auth/change-password", new ChangePasswordRequest(initialPw, "Rotated#Pass2026!"))).StatusCode);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+            var stampAfter = (await db.Users.AsNoTracking().SingleAsync(u => u.Id == createdUser.Id)).SecurityStamp!;
+            Assert.NotEqual(stampBefore, stampAfter);
+        }
+
+        // Case-insensitive audit actionType filter (lowercase "login" matches "Auth.Login" / similar)
+        var logs = await adminClient.GetFromJsonAsync<PagedResult<AuditLogDto>>("/api/v1/audit-logs?actionType=login&pageSize=20", JsonOpts);
+        Assert.NotNull(logs);
+        Assert.NotEmpty(logs.Items);
+        Assert.All(logs.Items, l => Assert.Contains("login", l.ActionType, StringComparison.OrdinalIgnoreCase));
+    }
 }

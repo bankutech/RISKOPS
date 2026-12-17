@@ -41,7 +41,10 @@ public sealed class AuditLogsController : ControllerBase
             query = query.Where(al => al.EntityType == entityType);
 
         if (!string.IsNullOrWhiteSpace(actionType))
-            query = query.Where(al => al.ActionType.Contains(actionType));
+        {
+            var actionTerm = actionType.Trim().ToLower();
+            query = query.Where(al => al.ActionType.ToLower().Contains(actionTerm));
+        }
 
         if (facilityId.HasValue)
             query = query.Where(al => al.FacilityId == facilityId.Value);

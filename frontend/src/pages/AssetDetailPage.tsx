@@ -66,6 +66,8 @@ export function AssetDetailPage() {
       setFormError(null);
       setForm((f) => ({ ...f, maintenanceType: '', summary: '', workOrderReference: '' }));
       void qc.invalidateQueries({ queryKey: ['asset-detail', id] });
+      void qc.invalidateQueries({ queryKey: ['assets'] });
+      void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
     },
     onError: (err) => setFormError(err instanceof Error ? err.message : 'Failed to record maintenance.'),
   });

@@ -245,6 +245,9 @@ public sealed class AnalyticsController : ControllerBase
             activeConfig.ModerateSlaDays, activeConfig.HighSlaDays, activeConfig.CriticalSlaDays,
             activeConfig.IsActive, activeConfig.Notes, null, activeConfig.CreatedAt);
 
+        var activeImpairmentsCount = await _db.ImpairmentPermits.AsNoTracking()
+            .CountAsync(p => facIds.Contains(p.FacilityId) && p.Status == ImpairmentStatus.Active, cancellationToken);
+
         return Ok(new DashboardDto(
             facilities.Count,
             totalAssets,
@@ -264,7 +267,8 @@ public sealed class AnalyticsController : ControllerBase
             recentAudit,
             urgentOverdue,
             configDto,
-            org?.IsDemoData ?? false));
+            org?.IsDemoData ?? false,
+            activeImpairmentsCount));
     }
 
     [HttpGet("facilities")]

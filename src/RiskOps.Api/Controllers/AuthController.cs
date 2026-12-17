@@ -21,6 +21,11 @@ public sealed class AuthController : ControllerBase
 {
     public const string RefreshCookieName = "riskops_refresh";
 
+    private static readonly PasswordHasher<ApplicationUser> DummyHasher = new();
+    private static readonly string DummyPasswordHash = DummyHasher.HashPassword(
+        new ApplicationUser { UserName = "dummy@riskops.invalid" },
+        "DummyTimingMitigation!2026#");
+
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly RiskOpsDbContext _db;
     private readonly ITokenService _tokenService;
@@ -66,6 +71,8 @@ public sealed class AuthController : ControllerBase
         var user = await _userManager.FindByEmailAsync(normalizedEmail);
         if (user is null || !user.IsActive)
         {
+            // Equalize password-verification cost to reduce user-enumeration timing signals.
+            _ = DummyHasher.VerifyHashedPassword(new ApplicationUser(), DummyPasswordHash, request.Password);
             await _audit.LogAsync("Auth.LoginFailed", "User", normalizedEmail,
                 metadata: new { reason = "invalid_or_inactive" }, cancellationToken: cancellationToken);
             return Unauthorized(new ProblemDetails
@@ -275,7 +282,8 @@ public sealed class AuthController : ControllerBase
             throw new ValidationDomainException("Password change failed.", errors);
         }
 
-        // Revoke active refresh tokens on password change
+        // Rotate security stamp and revoke active refresh tokens on password change
+        await _userManager.UpdateSecurityStampAsync(user);
         var active = await _db.RefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
             .ToListAsync(cancellationToken);

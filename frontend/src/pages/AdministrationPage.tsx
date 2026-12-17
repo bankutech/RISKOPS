@@ -14,9 +14,10 @@ import type {
   RiskCategory,
   RiskScoringConfigDto,
   RoleName,
+  ScoringImpactPreviewDto,
   UserDto,
 } from '../types/api';
-import { formatDateTime, formatEnum, roleDisplayName } from '../utils/format';
+import { formatDateTime, formatEnum, riskBadgeClass, roleDisplayName } from '../utils/format';
 
 const ALL_ROLES: RoleName[] = ['Administrator', 'RiskEngineer', 'FacilityManager', 'MaintenanceEngineer', 'Management'];
 const INSPECTION_TYPES: InspectionType[] = ['Scheduled', 'AdHoc', 'FollowUp', 'Impairment', 'NaturalHazardReadiness'];
@@ -295,24 +296,39 @@ function ScoringConfigTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'su
     });
   }, [active?.id]);
 
+  const [preview, setPreview] = useState<ScoringImpactPreviewDto | null>(null);
+
+  const buildPayload = () => ({
+    lowMax: Number(form.lowMax),
+    moderateMax: Number(form.moderateMax),
+    highMax: Number(form.highMax),
+    criticalMin: Number(form.highMax) + 1,
+    lowSlaDays: Number(form.lowSlaDays),
+    moderateSlaDays: Number(form.moderateSlaDays),
+    highSlaDays: Number(form.highSlaDays),
+    criticalSlaDays: Number(form.criticalSlaDays),
+    notes: form.notes || null,
+  });
+
+  const previewImpact = useMutation({
+    mutationFn: () =>
+      apiRequest<ScoringImpactPreviewDto>('/api/v1/admin/scoring-configs/preview-impact', {
+        method: 'POST',
+        body: JSON.stringify(buildPayload()),
+      }),
+    onSuccess: (res) => setPreview(res),
+    onError: (err) => notify(err instanceof Error ? err.message : 'Could not preview threshold impact.', 'error'),
+  });
+
   const updateCfg = useMutation({
     mutationFn: () =>
       apiRequest<RiskScoringConfigDto>('/api/v1/admin/scoring-configs', {
         method: 'PUT',
-        body: JSON.stringify({
-          lowMax: Number(form.lowMax),
-          moderateMax: Number(form.moderateMax),
-          highMax: Number(form.highMax),
-          criticalMin: Number(form.highMax) + 1,
-          lowSlaDays: Number(form.lowSlaDays),
-          moderateSlaDays: Number(form.moderateSlaDays),
-          highSlaDays: Number(form.highSlaDays),
-          criticalSlaDays: Number(form.criticalSlaDays),
-          notes: form.notes || null,
-        }),
+        body: JSON.stringify(buildPayload()),
       }),
     onSuccess: (created) => {
       notify(`Published scoring configuration v${created.version}`, 'success');
+      setPreview(null);
       setForm((f) => ({ ...f, notes: '' }));
       void qc.invalidateQueries({ queryKey: ['scoring-configs'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
@@ -338,12 +354,53 @@ function ScoringConfigTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'su
         <div className="field"><label htmlFor="sla-high">High SLA (days)</label><input id="sla-high" type="number" min="1" value={form.highSlaDays} onChange={(e) => setForm({ ...form, highSlaDays: Number(e.target.value) })} /></div>
         <div className="field"><label htmlFor="sla-crit">Critical SLA (days)</label><input id="sla-crit" type="number" min="1" value={form.criticalSlaDays} onChange={(e) => setForm({ ...form, criticalSlaDays: Number(e.target.value) })} /></div>
         <div className="field full"><label htmlFor="sc-notes">Change Rationale</label><input id="sc-notes" placeholder="Reason for publishing new scoring config version..." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
-        <div className="field full">
-          <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }} disabled={updateCfg.isPending}>
+        <div className="field full" style={{ display: 'flex', flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn"
+            disabled={previewImpact.isPending}
+            onClick={() => previewImpact.mutate()}
+          >
+            {previewImpact.isPending ? 'Simulating...' : 'Preview Impact'}
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={updateCfg.isPending}>
             Publish New Scoring Version
           </button>
         </div>
       </form>
+
+      {preview && (
+        <div className="panel" style={{ background: 'var(--bg-surface-subtle)', border: '1px solid var(--border-strong)' }}>
+          <div className="panel-body">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <strong style={{ fontSize: 13 }}>
+                Threshold Impact Simulation (vs v{preview.currentConfigVersion} · {preview.totalOpenFindingsEvaluated} open finding(s))
+              </strong>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <span className="badge badge-critical">Escalated: {preview.escalatedCount}</span>
+                <span className="badge badge-low">Downgraded: {preview.downgradedCount}</span>
+                <span className="badge badge-neutral">Unchanged: {preview.unchangedCount}</span>
+              </div>
+            </div>
+            {preview.shifts.length === 0 ? (
+              <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8, marginBottom: 0 }}>
+                No currently open findings would change risk band under these thresholds.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                {preview.shifts.map((s) => (
+                  <span key={`${s.fromLevel}-${s.toLevel}`} className="badge badge-neutral" style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>
+                    <span className={riskBadgeClass(s.fromLevel)} style={{ padding: '0 4px', fontSize: 10 }}>{s.fromLevel}</span>
+                    <span>→</span>
+                    <span className={riskBadgeClass(s.toLevel)} style={{ padding: '0 4px', fontSize: 10 }}>{s.toLevel}</span>
+                    <strong className="mono">×{s.count}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div>
         <h3 style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>Configuration Version History</h3>
@@ -445,32 +502,38 @@ function TemplatesTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'succes
     queryFn: () => apiRequest<InspectionTemplateDto[]>('/api/v1/inspections/templates'),
   });
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<InspectionTemplateDto | null>(null);
   const [form, setForm] = useState({
     name: '',
     inspectionType: 'Scheduled' as InspectionType,
     description: '',
+    isActive: true,
     items: [{ category: 'FireProtection' as RiskCategory, prompt: '', sortOrder: 1 }],
   });
 
-  const createTemplate = useMutation({
+  const saveTemplate = useMutation({
     mutationFn: () =>
-      apiRequest<InspectionTemplateDto>('/api/v1/inspections/templates', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: form.name,
-          inspectionType: form.inspectionType,
-          description: form.description || null,
-          isActive: true,
-          items: form.items.filter((i) => i.prompt.trim()).map((i, idx) => ({
-            category: i.category,
-            prompt: i.prompt.trim(),
-            sortOrder: idx + 1,
-          })),
-        }),
-      }),
+      apiRequest<InspectionTemplateDto>(
+        editingTemplate ? `/api/v1/inspections/templates/${editingTemplate.id}` : '/api/v1/inspections/templates',
+        {
+          method: editingTemplate ? 'PUT' : 'POST',
+          body: JSON.stringify({
+            name: form.name,
+            inspectionType: form.inspectionType,
+            description: form.description || null,
+            isActive: form.isActive,
+            items: form.items.filter((i) => i.prompt.trim()).map((i, idx) => ({
+              category: i.category,
+              prompt: i.prompt.trim(),
+              sortOrder: idx + 1,
+            })),
+          }),
+        },
+      ),
     onSuccess: () => {
-      notify('Inspection template created', 'success');
+      notify(editingTemplate ? 'Inspection template updated' : 'Inspection template created', 'success');
       setModalOpen(false);
+      setEditingTemplate(null);
       void qc.invalidateQueries({ queryKey: ['inspection-templates'] });
       void qc.invalidateQueries({ queryKey: ['inspection-templates-active'] });
     },
@@ -498,10 +561,12 @@ function TemplatesTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'succes
           type="button"
           className="btn btn-primary btn-sm"
           onClick={() => {
+            setEditingTemplate(null);
             setForm({
               name: '',
               inspectionType: 'Scheduled',
               description: '',
+              isActive: true,
               items: [{ category: 'FireProtection', prompt: '', sortOrder: 1 }],
             });
             setModalOpen(true);
@@ -535,11 +600,32 @@ function TemplatesTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'succes
                 <td className="table-align-right tabular">{t.usageCount}</td>
                 <td><span className={`badge ${t.isActive ? 'badge-low' : 'badge-neutral'}`}>{t.isActive ? 'Active' : 'Inactive'}</span></td>
                 <td>
-                  {t.isActive && (
-                    <button type="button" className="btn btn-sm btn-danger" onClick={() => removeTemplate.mutate(t.id)}>
-                      {t.usageCount > 0 ? 'Deactivate' : 'Delete'}
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setEditingTemplate(t);
+                        setForm({
+                          name: t.name,
+                          inspectionType: t.inspectionType,
+                          description: t.description ?? '',
+                          isActive: t.isActive,
+                          items: t.items.length > 0
+                            ? t.items.map((i) => ({ category: i.category, prompt: i.prompt, sortOrder: i.sortOrder }))
+                            : [{ category: 'FireProtection', prompt: '', sortOrder: 1 }],
+                        });
+                        setModalOpen(true);
+                      }}
+                    >
+                      Edit
                     </button>
-                  )}
+                    {t.isActive && (
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => removeTemplate.mutate(t.id)}>
+                        {t.usageCount > 0 ? 'Deactivate' : 'Delete'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -549,19 +635,19 @@ function TemplatesTab({ notify, qc }: { notify: (m: string, v?: 'info' | 'succes
 
       <ModalDialog
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Create Custom Inspection Template"
+        onClose={() => { setModalOpen(false); setEditingTemplate(null); }}
+        title={editingTemplate ? `Edit Template — ${editingTemplate.name}` : 'Create Custom Inspection Template'}
         size="lg"
         footer={
           <>
-            <button type="button" className="btn" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="button" className="btn" onClick={() => { setModalOpen(false); setEditingTemplate(null); }}>Cancel</button>
             <button
               type="button"
               className="btn btn-primary"
-              disabled={createTemplate.isPending || !form.name.trim() || !form.items.some((i) => i.prompt.trim())}
-              onClick={() => createTemplate.mutate()}
+              disabled={saveTemplate.isPending || !form.name.trim() || !form.items.some((i) => i.prompt.trim())}
+              onClick={() => saveTemplate.mutate()}
             >
-              Save Template
+              {editingTemplate ? 'Save Changes' : 'Save Template'}
             </button>
           </>
         }

@@ -18,18 +18,28 @@ export function AssetsPage() {
   const { hasRole } = useAuth();
   const { notify } = useToast();
   const qc = useQueryClient();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canCreate = hasRole('Administrator', 'RiskEngineer', 'FacilityManager');
 
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
   const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
-  const [category, setCategory] = useState('');
-  const [status, setStatus] = useState('');
+  const [category, setCategory] = useState(searchParams.get('category') ?? '');
+  const [status, setStatus] = useState(searchParams.get('status') ?? '');
   const [sortBy, setSortBy] = useState('assetTag');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [modalOpen, setModalOpen] = useState(false);
+
+  const syncQuery = (updates: Record<string, string>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v) next.delete(k);
+      else next.set(k, v);
+    }
+    setSearchParams(next, { replace: true });
+    setPage(1);
+  };
 
   const [form, setForm] = useState({
     facilityId: searchParams.get('facilityId') ?? '',
@@ -137,18 +147,18 @@ export function AssetsPage() {
                 aria-label="Search assets"
                 placeholder="Search tag, name, manufacturer..."
                 value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                onChange={(e) => { setSearch(e.target.value); syncQuery({ search: e.target.value }); }}
               />
             </div>
-            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); syncQuery({ facilityId: e.target.value }); }}>
               <option value="">All Facilities</option>
               {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by category" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by category" value={category} onChange={(e) => { setCategory(e.target.value); syncQuery({ category: e.target.value }); }}>
               <option value="">All Categories</option>
               {CATEGORIES.map((c) => <option key={c} value={c}>{formatEnum(c)}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); syncQuery({ status: e.target.value }); }}>
               <option value="">All Statuses</option>
               {STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
             </select>

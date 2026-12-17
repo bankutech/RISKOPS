@@ -1154,3 +1154,152 @@ dialog.mobile-nav-dialog .sidebar {
 .notif-pref-row input[type="checkbox"] {
   width: auto;
 }
+
+/* Command Palette (Ctrl+K) */
+.cmd-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.cmd-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-surface-subtle);
+  color: var(--text-muted);
+}
+
+.cmd-dialog {
+  width: min(560px, 92vw);
+  padding: 0;
+  overflow: hidden;
+}
+
+.cmd-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cmd-input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  font-family: inherit;
+  font-size: 13.5px;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.cmd-results {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.cmd-hint {
+  margin: 0;
+  padding: 14px 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.cmd-group {
+  margin-bottom: 8px;
+}
+
+.cmd-group-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 4px 10px;
+}
+
+.cmd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--text-primary);
+}
+
+.cmd-item:hover,
+.cmd-item:focus-visible {
+  background: var(--bg-surface-subtle);
+}
+
+.cmd-item-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cmd-item-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .cmd-trigger-label,
+  .cmd-kbd {
+    display: none;
+  }
+  .topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .topbar-left {
+    min-width: 0;
+    overflow: hidden;
+    gap: 8px;
+  }
+  .topbar-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .demo-pill {
+    display: none;
+  }
+}
+
+/* Clean Print Summary Layout */
+@media print {
+  .sidebar,
+  .topbar,
+  .page-actions,
+  .skip-link,
+  .toast-region,
+  dialog {
+    display: none !important;
+  }
+  .app-shell {
+    display: block !important;
+  }
+  .page-content {
+    padding: 0 !important;
+  }
+  .panel {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}

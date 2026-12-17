@@ -23,14 +23,24 @@ export function RisksPage() {
   const canCreate = hasRole('Administrator', 'RiskEngineer');
 
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') ?? '');
   const debouncedSearch = useDebouncedValue(search, 250);
   const [facilityId, setFacilityId] = useState(searchParams.get('facilityId') ?? '');
   const [level, setLevel] = useState(searchParams.get('level') ?? '');
-  const [category, setCategory] = useState('');
-  const [status, setStatus] = useState('');
+  const [category, setCategory] = useState(searchParams.get('category') ?? '');
+  const [status, setStatus] = useState(searchParams.get('status') ?? '');
   const likelihood = searchParams.get('likelihood') ?? '';
   const severity = searchParams.get('severity') ?? '';
+
+  const syncQuery = (updates: Record<string, string>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(updates)) {
+      if (!v) next.delete(k);
+      else next.set(k, v);
+    }
+    setSearchParams(next, { replace: true });
+    setPage(1);
+  };
   const [sortBy, setSortBy] = useState('score');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [modalOpen, setModalOpen] = useState(false);
@@ -158,21 +168,21 @@ export function RisksPage() {
           <div className="toolbar-group">
             <div className="search-input">
               <Search size={14} aria-hidden="true" />
-              <input type="search" aria-label="Search risk findings" placeholder="Search code, title, description..." value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+              <input type="search" aria-label="Search risk findings" placeholder="Search code, title, description..." value={search} onChange={(e) => { setSearch(e.target.value); syncQuery({ search: e.target.value }); }} />
             </div>
-            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by facility" value={facilityId} onChange={(e) => { setFacilityId(e.target.value); syncQuery({ facilityId: e.target.value }); }}>
               <option value="">All Facilities</option>
               {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by risk level" value={level} onChange={(e) => { setLevel(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by risk level" value={level} onChange={(e) => { setLevel(e.target.value); syncQuery({ level: e.target.value }); }}>
               <option value="">All Levels</option>
               {LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by category" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by category" value={category} onChange={(e) => { setCategory(e.target.value); syncQuery({ category: e.target.value }); }}>
               <option value="">All Categories</option>
               {CATEGORIES.map((c) => <option key={c} value={c}>{formatEnum(c)}</option>)}
             </select>
-            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+            <select className="filter-select" aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); syncQuery({ status: e.target.value }); }}>
               <option value="">All Statuses</option>
               {STATUSES.map((s) => <option key={s} value={s}>{formatEnum(s)}</option>)}
             </select>

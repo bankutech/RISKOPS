@@ -565,6 +565,7 @@ export interface DashboardDto {
   urgentOverdueActions: CorrectiveActionSummaryDto[];
   activeScoringConfig: RiskScoringConfigDto;
   isDemoData: boolean;
+  activeImpairmentsCount?: number;
 }
 
 export interface ReportMetadataDto {
@@ -585,7 +586,8 @@ export type NotificationType =
   | 'ActionVerified'
   | 'ActionReopened'
   | 'ActionEscalated'
-  | 'Announcement';
+  | 'Announcement'
+  | 'ImpairmentAlert';
 
 export type NotificationSeverity = 'Info' | 'Warning' | 'Critical';
 
@@ -693,4 +695,53 @@ export interface RiskIntelligenceDto {
   facilityRankings: FacilityRiskRankingDto[];
   reassessmentRecommendations: ReassessmentRecommendationDto[];
   indexDisclaimer: string;
+}
+
+export interface ScoringBandShiftDto {
+  fromLevel: RiskLevel;
+  toLevel: RiskLevel;
+  count: number;
+}
+
+export interface ScoringImpactPreviewDto {
+  currentConfigVersion: number;
+  totalOpenFindingsEvaluated: number;
+  unchangedCount: number;
+  escalatedCount: number;
+  downgradedCount: number;
+  shifts: ScoringBandShiftDto[];
+}
+
+export type ImpairmentStatus = 'Scheduled' | 'Active' | 'Restored' | 'Cancelled';
+
+export interface ImpairmentPermitDto {
+  id: string;
+  permitCode: string;
+  facilityId: string;
+  facilityCode: string;
+  facilityName: string;
+  assetId?: string | null;
+  assetTag?: string | null;
+  assetName?: string | null;
+  systemAffected: string;
+  reason: string;
+  status: ImpairmentStatus;
+  fireWatchAssigned: boolean;
+  fireWatchOwner?: string | null;
+  precautions: string;
+  scheduledStartAt: string;
+  expectedRestoreAt: string;
+  activatedAt?: string | null;
+  restoredAt?: string | null;
+  restorationNotes?: string | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
+  createdByUserId: string;
+  createdByName: string;
+  restoredByUserId?: string | null;
+  restoredByName?: string | null;
+  isOverdue: boolean;
+  allowedNextStates: ImpairmentStatus[];
+  rowVersion: string;
+  createdAt: string;
 }

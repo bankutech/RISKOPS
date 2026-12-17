@@ -113,4 +113,30 @@ public sealed class WorkflowStateMachineTests
         Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.CalculateNextScheduledDate(start, 6));
         Assert.Throws<ValidationDomainException>(() => CorrectiveActionWorkflow.CalculateNextScheduledDate(start, 366));
     }
+
+    [Fact]
+    public void ImpairmentWorkflow_AllowsValidLifecycleAndBlocksIllegalTransitions()
+    {
+        Assert.True(ImpairmentWorkflow.CanTransition(ImpairmentStatus.Scheduled, ImpairmentStatus.Active));
+        Assert.True(ImpairmentWorkflow.CanTransition(ImpairmentStatus.Scheduled, ImpairmentStatus.Cancelled));
+        Assert.True(ImpairmentWorkflow.CanTransition(ImpairmentStatus.Active, ImpairmentStatus.Restored));
+        Assert.True(ImpairmentWorkflow.CanTransition(ImpairmentStatus.Active, ImpairmentStatus.Cancelled));
+
+        Assert.Throws<ConflictException>(() => ImpairmentWorkflow.EnsureTransition(ImpairmentStatus.Scheduled, ImpairmentStatus.Restored));
+        Assert.Throws<ConflictException>(() => ImpairmentWorkflow.EnsureTransition(ImpairmentStatus.Restored, ImpairmentStatus.Active));
+        Assert.Throws<ConflictException>(() => ImpairmentWorkflow.EnsureTransition(ImpairmentStatus.Cancelled, ImpairmentStatus.Active));
+    }
+
+    [Theory]
+    [InlineData(ImpairmentStatus.Active, -1, true)]
+    [InlineData(ImpairmentStatus.Active, 1, false)]
+    [InlineData(ImpairmentStatus.Scheduled, -1, false)]
+    [InlineData(ImpairmentStatus.Restored, -10, false)]
+    [InlineData(ImpairmentStatus.Cancelled, -10, false)]
+    public void ImpairmentWorkflow_IsOverdue_OnlyFlagsPastDueActivePermits(
+        ImpairmentStatus status, int offsetHours, bool expectedOverdue)
+    {
+        var now = new DateTime(2026, 12, 17, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(expectedOverdue, ImpairmentWorkflow.IsOverdue(status, now.AddHours(offsetHours), now));
+    }
 }

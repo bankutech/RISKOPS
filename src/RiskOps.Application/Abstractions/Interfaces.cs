@@ -43,6 +43,7 @@ public interface IRiskOpsDbContext
     DbSet<InspectionTemplate> InspectionTemplates { get; }
     DbSet<InspectionTemplateItem> InspectionTemplateItems { get; }
     DbSet<EscalationPolicy> EscalationPolicies { get; }
+    DbSet<ImpairmentPermit> ImpairmentPermits { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

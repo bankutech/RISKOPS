@@ -21,6 +21,7 @@ const RisksPage = lazy(() => import('./pages/RisksPage').then((m) => ({ default:
 const RiskDetailPage = lazy(() => import('./pages/RiskDetailPage').then((m) => ({ default: m.RiskDetailPage })));
 const ActionsPage = lazy(() => import('./pages/ActionsPage').then((m) => ({ default: m.ActionsPage })));
 const ActionDetailPage = lazy(() => import('./pages/ActionDetailPage').then((m) => ({ default: m.ActionDetailPage })));
+const ImpairmentsPage = lazy(() => import('./pages/ImpairmentsPage').then((m) => ({ default: m.ImpairmentsPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })));
@@ -83,6 +84,7 @@ export function App() {
                 <Route path="/risks/:id" element={<ProtectedRoute><RiskDetailPage /></ProtectedRoute>} />
                 <Route path="/actions" element={<ProtectedRoute><ActionsPage /></ProtectedRoute>} />
                 <Route path="/actions/:id" element={<ProtectedRoute><ActionDetailPage /></ProtectedRoute>} />
+                <Route path="/impairments" element={<ProtectedRoute><ImpairmentsPage /></ProtectedRoute>} />
                 <Route path="/analytics" element={<ProtectedRoute><AnalyticsPage /></ProtectedRoute>} />
                 <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
                 <Route path="/audit-logs" element={<ProtectedRoute roles={['Administrator']}><AuditLogsPage /></ProtectedRoute>} />

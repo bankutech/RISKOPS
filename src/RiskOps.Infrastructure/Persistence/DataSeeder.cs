@@ -790,9 +790,54 @@ public sealed class DataSeeder
                 CreatedAt = now.AddDays(-1)
             });
 
+        // 11. Sample Fire-Protection Impairment (Red-Tag) Permits
+        var dryRiserAsset = await _db.Assets.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(a => a.OrganizationId == apex.Id && a.AssetTag == "AST-0007", cancellationToken);
+        var pumpAsset = await _db.Assets.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(a => a.OrganizationId == apex.Id && a.AssetTag == "AST-0002", cancellationToken);
+
+        _db.ImpairmentPermits.AddRange(
+            new ImpairmentPermit
+            {
+                OrganizationId = apex.Id,
+                PermitCode = $"IMP-{now.Year}-0001",
+                FacilityId = facChennai.Id,
+                AssetId = dryRiserAsset?.Id,
+                SystemAffected = "Dry-Pipe ESFR Sprinkler Riser #1 (Cold Vault North)",
+                Reason = "Scheduled valve clapper gasket replacement and pressure-switch recalibration.",
+                Status = ImpairmentStatus.Active,
+                FireWatchAssigned = true,
+                FireWatchOwner = "Priya Subramanian (Shift Team B)",
+                Precautions = "Hot work suspended in Cold Vault North; portable CO2/ABC extinguishers staged at 15m intervals; continuous fire watch logging hourly.",
+                ScheduledStartAt = now.AddHours(-6),
+                ExpectedRestoreAt = now.AddHours(18),
+                ActivatedAt = now.AddHours(-5),
+                CreatedByUserId = apexManager2.Id
+            },
+            new ImpairmentPermit
+            {
+                OrganizationId = apex.Id,
+                PermitCode = $"IMP-{now.Year}-0002",
+                FacilityId = facPune.Id,
+                AssetId = pumpAsset?.Id,
+                SystemAffected = "Diesel Fire Pump Suction Valve",
+                Reason = "Annual strainer flush and packing gland replacement.",
+                Status = ImpairmentStatus.Restored,
+                FireWatchAssigned = true,
+                FireWatchOwner = "Karthik Reddy",
+                Precautions = "Backup electric jockey pump held online; emergency response team notified.",
+                ScheduledStartAt = now.AddDays(-12),
+                ExpectedRestoreAt = now.AddDays(-12).AddHours(8),
+                ActivatedAt = now.AddDays(-12),
+                RestoredAt = now.AddDays(-12).AddHours(6),
+                RestorationNotes = "Valve returned to locked-open position; churn test passed at rated pressure.",
+                CreatedByUserId = apexEngineer.Id,
+                RestoredByUserId = apexEngineer.Id
+            });
+
         await _db.SaveChangesAsync(cancellationToken);
 
-        _logger.LogInformation("Demo seed complete: 2 organizations, 7 facilities, 30 assets, 9 inspections, 18 risk findings, 16 corrective actions, 2 inspection templates.");
+        _logger.LogInformation("Demo seed complete: 2 organizations, 7 facilities, 30 assets, 9 inspections, 18 risk findings, 16 corrective actions, 2 inspection templates, 2 impairment permits.");
     }
 
     private async Task<ApplicationUser> CreateUserAsync(

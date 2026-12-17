@@ -8,6 +8,7 @@ import { ApiError } from '../api/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Route, Routes } from 'react-router-dom';
 import { RiskDetailPage } from '../pages/RiskDetailPage';
+import { AdministrationPage } from '../pages/AdministrationPage';
 import { AuthProvider } from '../auth/AuthContext';
 import { ToastProvider } from '../components/ToastContext';
 import { LoginPage } from '../pages/LoginPage';
@@ -402,5 +403,122 @@ describe('RiskOps UI Components & Auth Visibility', () => {
 
     await user.click(screen.getByRole('button', { name: 'Mark All Read' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument());
+  });
+
+  it('opens CommandPalette via Ctrl+K, hides Admin routes for non-Admins, and filters routes', async () => {
+    mockFetchOnce(200, {
+      accessToken: 'test-jwt-cmd',
+      expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+      user: {
+        id: 'u-cmd',
+        organizationId: 'o-1',
+        organizationName: 'Apex Industrial (Demo)',
+        isDemoOrganization: true,
+        email: 'engineer@apexindustrial.demo',
+        fullName: 'Rohan Kulkarni',
+        roles: ['RiskEngineer'],
+        assignedFacilityIds: [],
+      },
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell><div>content</div></AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument());
+    await user.keyboard('{Control>}k{/Control}');
+
+    const dialog = screen.getByRole('dialog', { name: 'Quick jump command palette' });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Red-Tag Impairments' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Administration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Audit Logs' })).not.toBeInTheDocument();
+
+    const search = screen.getByLabelText(/Search pages, facilities/);
+    await user.type(search, 'impair');
+    expect(screen.getByRole('button', { name: 'Red-Tag Impairments' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Risk Register' })).not.toBeInTheDocument();
+  });
+
+  it('renders ScoringImpactPreview card after clicking Preview Impact in AdministrationPage', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-admin-preview',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-admin',
+            organizationId: 'o-1',
+            organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true,
+            email: 'admin@apexindustrial.demo',
+            fullName: 'Ananya Deshmukh',
+            roles: ['Administrator'],
+            assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/admin/escalation-policy')) {
+        return new Response(JSON.stringify({
+          tier1MaxDays: 7, tier2MaxDays: 14, reminderLeadDays: 3, notes: null, updatedAt: '2026-12-01T00:00:00Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/admin/scoring-configs/preview-impact') && init?.method === 'POST') {
+        return new Response(JSON.stringify({
+          currentConfigVersion: 1,
+          totalOpenFindingsEvaluated: 12,
+          unchangedCount: 9,
+          escalatedCount: 3,
+          downgradedCount: 0,
+          shifts: [{ fromLevel: 'High', toLevel: 'Critical', count: 3 }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/admin/scoring-configs')) {
+        return new Response(JSON.stringify([{
+          id: 'sc-1', version: 1, isActive: true,
+          lowMax: 4, moderateMax: 9, highMax: 16, criticalMin: 17,
+          lowSlaDays: 90, moderateSlaDays: 60, highSlaDays: 30, criticalSlaDays: 7,
+          createdAt: '2026-12-01T00:00:00Z',
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/administration']}>
+          <ToastProvider>
+            <AuthProvider>
+              <AdministrationPage />
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Scoring & Escalation' }));
+    await user.click(await screen.findByRole('button', { name: 'Preview Impact' }));
+
+    expect(await screen.findByText(/Threshold Impact Simulation \(vs v1 · 12 open finding\(s\)\)/)).toBeInTheDocument();
+    expect(screen.getByText('Escalated: 3')).toBeInTheDocument();
+    expect(screen.getByText('Downgraded: 0')).toBeInTheDocument();
+    expect(screen.getByText('Unchanged: 9')).toBeInTheDocument();
+    expect(screen.getByText('×3')).toBeInTheDocument();
   });
 });

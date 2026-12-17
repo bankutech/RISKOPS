@@ -116,6 +116,15 @@ export function OverviewPage() {
 
       {data && (
         <>
+          {(data.activeImpairmentsCount ?? 0) > 0 && (
+            <div className="alert alert-warn" role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+              <span>
+                <strong>{data.activeImpairmentsCount} active fire-protection impairment(s)</strong> (Red-Tag Permit) in scope. Verify fire-watch precautions and restoration timeline.
+              </span>
+              <Link to="/impairments?status=Active" className="btn btn-sm">Review Impairments</Link>
+            </div>
+          )}
+
           <div className="kpi-grid">
             <div className="kpi-card">
               <span className="kpi-label">Facilities</span>

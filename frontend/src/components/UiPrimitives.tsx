@@ -160,6 +160,7 @@ export function EmptyState({ title, description, action }: { title: string; desc
 }
 
 export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const [copied, setCopied] = useState(false);
   const message = error instanceof Error ? error.message : 'An unexpected error occurred.';
   const correlationId = error instanceof ApiError ? error.correlationId : undefined;
   return (
@@ -167,8 +168,23 @@ export function ErrorBanner({ error, onRetry }: { error: unknown; onRetry?: () =
       <div>
         <span>{message}</span>
         {correlationId && (
-          <div className="mono" style={{ fontSize: 11, opacity: 0.85, marginTop: 2 }}>
-            Reference ID: {correlationId}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+            <span className="mono" style={{ fontSize: 11, opacity: 0.9 }}>
+              Reference ID: {correlationId}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '1px 6px', fontSize: 10.5 }}
+              onClick={() => {
+                void navigator.clipboard?.writeText(correlationId).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1800);
+                });
+              }}
+            >
+              {copied ? 'Copied' : 'Copy ID'}
+            </button>
           </div>
         )}
       </div>

@@ -5,6 +5,7 @@ import {
   Building2,
   ClipboardCheck,
   FileText,
+  Flame,
   HardDrive,
   History,
   KeyRound,
@@ -20,6 +21,7 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import type { RoleName } from '../types/api';
 import { roleDisplayName } from '../utils/format';
+import { CommandPalette } from './CommandPalette';
 import { NotificationCenter } from './NotificationCenter';
 import { useToast } from './ToastContext';
 import { ModalDialog } from './UiPrimitives';
@@ -39,6 +41,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/inspections', label: 'Inspections', icon: ClipboardCheck, section: 'core' },
   { to: '/risks', label: 'Risk Register', icon: ShieldAlert, section: 'core' },
   { to: '/actions', label: 'Corrective Actions', icon: Wrench, section: 'core' },
+  { to: '/impairments', label: 'Impairments', icon: Flame, section: 'core' },
   { to: '/analytics', label: 'Analytics', icon: BarChart3, section: 'governance' },
   { to: '/reports', label: 'Reports', icon: FileText, section: 'governance' },
   { to: '/audit-logs', label: 'Audit Logs', icon: History, section: 'governance', roles: ['Administrator'] },
@@ -197,6 +200,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="topbar-right">
+            <CommandPalette />
             <div className="user-chip">
               <div className="user-meta">
                 <span className="user-name">{user?.fullName}</span>
