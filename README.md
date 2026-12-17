@@ -260,7 +260,7 @@ Defined via EF Core 10 Code-First in `RiskOpsDbContext` with 5 migrations (`001_
 .\scripts\setup-dev-secrets.ps1 -SqlPassword "<STRONG_SQL_PASSWORD>"
 
 # 2. Apply SQL Server schema (use Azure SQL Free Offer or x64 SQL Server / Docker)
-sqlcmd -S <server> -d RiskOpsDb -U <user> -P "<pw>" -i infra/sql/full_idempotent.sql
+sqlcmd -S <server> -d RiskOpsDb -U <user> -P "<pw>" -I -b -i infra/sql/full_idempotent.sql
 
 # 3. Start API (:5119, Swagger at /swagger) & React SPA (:5173)
 dotnet run --project src/RiskOps.Api

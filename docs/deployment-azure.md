@@ -35,7 +35,7 @@
 4. **Apply SQL Server Migrations:**
    Keep `Database__AutoMigrateOnStartup=false` in production and apply `infra/sql/full_idempotent.sql` using `sqlcmd` or an EF Core migration bundle in your deployment pipeline:
    ```powershell
-   sqlcmd -S <server>.database.windows.net -d RiskOpsDb -U riskopsadmin -P "<STRONG_SQL_PW>" -i infra/sql/full_idempotent.sql
+   sqlcmd -S <server>.database.windows.net -d RiskOpsDb -U riskopsadmin -P "<STRONG_SQL_PW>" -I -b -i infra/sql/full_idempotent.sql
    ```
 5. **Deploy Backend & Frontend:**
    - Backend: `dotnet publish src/RiskOps.Api -c Release -o ./publish` → deploy ZIP to App Service (or build/push `Dockerfile`).
