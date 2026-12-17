@@ -52,7 +52,11 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Install sqlcmd
         run: |
-          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+          if [ -x /opt/mssql-tools18/bin/sqlcmd ]; then
+            echo "sqlcmd already installed"
+            exit 0
+          fi
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/$(lsb_release -rs)/prod $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/mssql-release.list
           sudo apt-get update && sudo ACCEPT_EULA=Y apt-get install -y --no-install-recommends mssql-tools18 unixodbc-dev
       - name: Wait for SQL Server, create RiskOpsDb, and verify idempotent SQL scripts (2x run)
