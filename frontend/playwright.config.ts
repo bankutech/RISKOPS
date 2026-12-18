@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const e2ePassword = process.env.E2E_DEMO_PASSWORD || 'E2eOnly!RiskOps2026#';
+const pwChannel = process.env.PW_CHANNEL !== undefined ? (process.env.PW_CHANNEL || undefined) : 'msedge';
 
 export default defineConfig({
   testDir: './e2e',
@@ -19,7 +20,7 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop-edge',
-      use: { ...devices['Desktop Edge'], channel: 'msedge', viewport: { width: 1440, height: 900 } },
+      use: { ...devices['Desktop Edge'], ...(pwChannel ? { channel: pwChannel } : {}), viewport: { width: 1440, height: 900 } },
     },
   ],
   webServer: [
