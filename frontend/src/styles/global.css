@@ -693,10 +693,20 @@ a:hover {
 
 /* 5x5 Interactive Risk Matrix */
 .matrix-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.matrix-row {
   display: grid;
   grid-template-columns: 36px repeat(5, minmax(0, 1fr));
   gap: 4px;
   align-items: stretch;
+}
+
+.matrix-gridcell {
+  display: flex;
 }
 
 .matrix-axis-label {
@@ -710,6 +720,8 @@ a:hover {
 }
 
 .matrix-cell {
+  flex: 1;
+  width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 4px;
@@ -1241,8 +1253,10 @@ dialog.mobile-nav-dialog .sidebar {
 }
 
 .cmd-item:hover,
-.cmd-item:focus-visible {
+.cmd-item:focus-visible,
+.cmd-item.active {
   background: var(--bg-surface-subtle);
+  outline: 1px solid var(--border-strong);
 }
 
 .cmd-item-title {

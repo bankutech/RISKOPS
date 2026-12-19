@@ -25,7 +25,7 @@ Never commit real secrets, connection strings, signing keys, or `.env` files to 
 | `Jwt__Audience` | No | `RiskOps.Web` | Expected JWT `aud` claim. |
 | `Jwt__AccessTokenMinutes` | No | `15` | Access token lifetime (minutes). |
 | `Jwt__RefreshTokenDays` | No | `7` | Rotating refresh cookie lifetime (days). |
-| `Cors__AllowedOrigins__0` | Yes | `http://localhost:5173` | Allowed HTTPS origin(s); also enforced by CSRF `Origin` checks in `AuthController`. |
+| `Cors__AllowedOrigins__0` | Yes | `http://localhost:5173` | Primary allowed HTTPS origin (also enforced by CSRF `Origin` checks in `AuthController`). Additional origins use `__1`, `__2`, etc. (see `additionalCorsOrigin` in `infra/main.bicep`). |
 | `ReverseProxy__Enabled` | Behind LB/App Service | `false` (`true` in Bicep) | Enables `X-Forwarded-For` / `X-Forwarded-Proto` (`ForwardLimit = 1`). Keep `false` if exposed directly to the internet. |
 | `RateLimiting__AuthPermitPerMinute` | No | `20` | Per-IP login/refresh limit per minute. |
 | `RateLimiting__UploadPermitPerMinute` | No | `30` | Per-user/IP attachment upload limit per minute. |

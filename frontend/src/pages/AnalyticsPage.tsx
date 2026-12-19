@@ -18,6 +18,8 @@ export function AnalyticsPage() {
     queryFn: () => apiRequest<FacilityOptionDto[]>('/api/v1/facilities/options'),
   });
 
+  const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['analytics-dashboard', facilityId, fromDate, toDate],
     queryFn: ({ signal }) =>
@@ -29,6 +31,7 @@ export function AnalyticsPage() {
         })}`,
         { signal },
       ),
+    enabled: !invalidDateRange,
   });
 
   const { data: intel } = useQuery({
@@ -42,13 +45,10 @@ export function AnalyticsPage() {
         })}`,
         { signal },
       ),
+    enabled: !invalidDateRange,
   });
 
-  if (isLoading) return <LoadingState message="Running analytics aggregations..." />;
-  if (error) return <ErrorBanner error={error} onRetry={() => void refetch()} />;
-  if (!data) return null;
-
-  const categoryData = data.categoryBreakdown.map((c) => ({ ...c, label: formatEnum(c.category) }));
+  const categoryData = (data?.categoryBreakdown ?? []).map((c) => ({ ...c, label: formatEnum(c.category) }));
   const hasFilters = Boolean(facilityId || fromDate || toDate);
 
   return (
@@ -73,7 +73,18 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      {intel && (
+      {invalidDateRange && (
+        <div className="alert alert-warn" role="status" style={{ marginBottom: 14 }}>
+          From date must be on or before To date.
+        </div>
+      )}
+
+      {!invalidDateRange && isLoading && <LoadingState message="Running analytics aggregations..." />}
+      {!invalidDateRange && error && <ErrorBanner error={error} onRetry={() => void refetch()} />}
+
+      {!invalidDateRange && data && (
+        <>
+          {intel && (
         <>
           <div className="kpi-grid" style={{ marginBottom: 16 }}>
             <div className="kpi-card">
@@ -270,6 +281,8 @@ export function AnalyticsPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

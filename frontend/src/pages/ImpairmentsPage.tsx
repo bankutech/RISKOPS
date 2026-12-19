@@ -85,6 +85,7 @@ export function ImpairmentsPage() {
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ['impairments'] });
     void qc.invalidateQueries({ queryKey: ['dashboard'] });
+    void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
   };
 
   const createMutation = useMutation({
@@ -115,7 +116,11 @@ export function ImpairmentsPage() {
   });
 
   const activateMutation = useMutation({
-    mutationFn: (id: string) => apiRequest<ImpairmentPermitDto>(`/api/v1/impairments/${id}/activate`, { method: 'POST' }),
+    mutationFn: (permit: ImpairmentPermitDto) =>
+      apiRequest<ImpairmentPermitDto>(`/api/v1/impairments/${permit.id}/activate`, {
+        method: 'POST',
+        body: JSON.stringify({ rowVersion: permit.rowVersion }),
+      }),
     onSuccess: (updated) => {
       notify(`${updated.permitCode} is now Active`, 'success');
       invalidate();
@@ -124,10 +129,10 @@ export function ImpairmentsPage() {
   });
 
   const transitionMutation = useMutation({
-    mutationFn: ({ id, mode, note }: { id: string; mode: 'restore' | 'cancel'; note: string }) =>
+    mutationFn: ({ id, mode, note, rowVersion }: { id: string; mode: 'restore' | 'cancel'; note: string; rowVersion: string }) =>
       apiRequest<ImpairmentPermitDto>(`/api/v1/impairments/${id}/${mode}`, {
         method: 'POST',
-        body: JSON.stringify(mode === 'restore' ? { restorationNotes: note } : { reason: note }),
+        body: JSON.stringify(mode === 'restore' ? { restorationNotes: note, rowVersion } : { reason: note, rowVersion }),
       }),
     onSuccess: (updated) => {
       notify(`${updated.permitCode} moved to ${updated.status}`, 'success');
@@ -262,7 +267,7 @@ export function ImpairmentsPage() {
                         <td>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                             {p.status === 'Scheduled' && (
-                              <button type="button" className="btn btn-sm btn-primary" onClick={() => activateMutation.mutate(p.id)}>
+                              <button type="button" className="btn btn-sm btn-primary" onClick={() => activateMutation.mutate(p)}>
                                 Activate
                               </button>
                             )}
@@ -369,7 +374,12 @@ export function ImpairmentsPage() {
                   notify('Please provide required verification notes or cancellation reason.', 'error');
                   return;
                 }
-                transitionMutation.mutate({ id: actionPermit.permit.id, mode: actionPermit.mode, note: actionNote });
+                transitionMutation.mutate({
+                  id: actionPermit.permit.id,
+                  mode: actionPermit.mode,
+                  note: actionNote,
+                  rowVersion: actionPermit.permit.rowVersion,
+                });
               }}
             >
               Confirm

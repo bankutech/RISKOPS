@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -46,6 +47,7 @@ public sealed class TokenService : ITokenService
             new(ClaimTypes.Email, user.Email),
             new(ClaimTypes.Name, user.FullName),
             new("org_id", user.OrganizationId.ToString()),
+            new("security_stamp", user.SecurityStamp ?? string.Empty),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
 
@@ -82,6 +84,55 @@ public sealed class TokenService : ITokenService
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken));
         return Convert.ToHexStringLower(bytes);
     }
+}
+
+public sealed class UserSessionValidator : IUserSessionValidator
+{
+    private sealed record CachedSessionState(bool IsActive, string SecurityStamp);
+
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
+    private readonly RiskOpsDbContext _db;
+    private readonly IMemoryCache _cache;
+
+    public UserSessionValidator(RiskOpsDbContext db, IMemoryCache cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
+
+    public async Task<bool> IsSessionValidAsync(
+        Guid userId,
+        string? tokenSecurityStamp,
+        CancellationToken cancellationToken = default)
+    {
+        var key = CacheKey(userId);
+        if (!_cache.TryGetValue(key, out CachedSessionState? state))
+        {
+            var row = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new { u.IsActive, u.SecurityStamp })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            state = row is null
+                ? new CachedSessionState(false, string.Empty)
+                : new CachedSessionState(row.IsActive, row.SecurityStamp ?? string.Empty);
+
+            _cache.Set(key, state, CacheTtl);
+        }
+
+        if (state is null || !state.IsActive)
+            return false;
+
+        if (string.IsNullOrEmpty(state.SecurityStamp))
+            return true;
+
+        return string.Equals(tokenSecurityStamp, state.SecurityStamp, StringComparison.Ordinal);
+    }
+
+    public void InvalidateUser(Guid userId) => _cache.Remove(CacheKey(userId));
+
+    private static string CacheKey(Guid userId) => $"auth-session:{userId:N}";
 }
 
 public sealed class UserDirectoryService : IUserDirectoryService
@@ -279,7 +330,6 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
     {
         if (!_options.Enabled) return;
 
-        // Initial small delay so app startup/migrations finish first
         await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
@@ -307,13 +357,11 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
         var now = DateTime.UtcNow;
 
-        // Load per-org escalation policies once per pass (defaults: Tier1=7d, Tier2=14d)
         var policies = await db.EscalationPolicies
             .IgnoreQueryFilters()
             .AsNoTracking()
             .ToDictionaryAsync(p => p.OrganizationId, cancellationToken);
 
-        // Filter at the SQL level so healthy on-time actions are never loaded into memory.
         var candidates = await db.CorrectiveActions
             .IgnoreQueryFilters()
             .Where(a => a.Status != CorrectiveActionStatus.Completed &&
@@ -369,6 +417,16 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
 
         if (escalationsToNotify.Count > 0)
         {
+            var escalatedFacilityIds = escalationsToNotify.Select(a => a.FacilityId).Distinct().ToList();
+            var fmLookup = (await db.FacilityManagers
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(fm => escalatedFacilityIds.Contains(fm.FacilityId))
+                .Select(fm => new { fm.OrganizationId, fm.FacilityId, fm.UserId })
+                .ToListAsync(cancellationToken))
+                .GroupBy(x => (x.OrganizationId, x.FacilityId))
+                .ToDictionary(g => g.Key, g => g.Select(x => x.UserId).ToList());
+
             var notifier = scope.ServiceProvider.GetRequiredService<INotificationService>();
             foreach (var action in escalationsToNotify)
             {
@@ -379,14 +437,8 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
 
                 var directRecipients = new List<Guid>();
                 if (action.AssignedToUserId.HasValue) directRecipients.Add(action.AssignedToUserId.Value);
-
-                var fmIds = await db.FacilityManagers
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .Where(fm => fm.OrganizationId == action.OrganizationId && fm.FacilityId == action.FacilityId)
-                    .Select(fm => fm.UserId)
-                    .ToListAsync(cancellationToken);
-                directRecipients.AddRange(fmIds);
+                if (fmLookup.TryGetValue((action.OrganizationId, action.FacilityId), out var fmIds))
+                    directRecipients.AddRange(fmIds);
 
                 await notifier.NotifyUsersAsync(action.OrganizationId, directRecipients, NotificationType.ActionEscalated, severity, title, msg, link, null, cancellationToken);
 
@@ -400,7 +452,73 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
             }
         }
 
-        // Bound RefreshTokens table growth by purging tokens expired/revoked more than 30 days ago.
+        var overduePermits = await db.ImpairmentPermits
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(p => p.Status == ImpairmentStatus.Active && p.ExpectedRestoreAt < now)
+            .ToListAsync(cancellationToken);
+
+        if (overduePermits.Count > 0)
+        {
+            var permitIds = overduePermits.Select(p => p.Id.ToString()).ToList();
+            var alertWindowCutoff = now.AddHours(-24);
+            var alertedPermitIds = (await db.AuditLogs
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(al => al.ActionType == "ImpairmentPermit.OverdueEscalated"
+                             && al.OccurredAt >= alertWindowCutoff
+                             && permitIds.Contains(al.EntityId))
+                .Select(al => al.EntityId)
+                .Distinct()
+                .ToListAsync(cancellationToken))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var unalerted = overduePermits.Where(p => !alertedPermitIds.Contains(p.Id.ToString())).ToList();
+            if (unalerted.Count > 0)
+            {
+                var permitFacIds = unalerted.Select(p => p.FacilityId).Distinct().ToList();
+                var permitFmLookup = (await db.FacilityManagers
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(fm => permitFacIds.Contains(fm.FacilityId))
+                    .Select(fm => new { fm.OrganizationId, fm.FacilityId, fm.UserId })
+                    .ToListAsync(cancellationToken))
+                    .GroupBy(x => (x.OrganizationId, x.FacilityId))
+                    .ToDictionary(g => g.Key, g => g.Select(x => x.UserId).ToList());
+
+                foreach (var permit in unalerted)
+                {
+                    db.AuditLogs.Add(new AuditLog
+                    {
+                        OrganizationId = permit.OrganizationId,
+                        FacilityId = permit.FacilityId,
+                        UserEmail = "system@riskops.internal",
+                        ActionType = "ImpairmentPermit.OverdueEscalated",
+                        EntityType = nameof(ImpairmentPermit),
+                        EntityId = permit.Id.ToString(),
+                        MetadataJson = JsonSerializer.Serialize(new { permitCode = permit.PermitCode, expectedRestoreAt = permit.ExpectedRestoreAt }),
+                        OccurredAt = now
+                    });
+                }
+                await db.SaveChangesAsync(cancellationToken);
+
+                var notifier = scope.ServiceProvider.GetRequiredService<INotificationService>();
+                foreach (var permit in unalerted)
+                {
+                    var recipients = new List<Guid> { permit.CreatedByUserId };
+                    if (permitFmLookup.TryGetValue((permit.OrganizationId, permit.FacilityId), out var fmIds))
+                        recipients.AddRange(fmIds);
+
+                    var title = $"Overdue Red-Tag Permit: {permit.PermitCode}";
+                    var msg = $"'{permit.SystemAffected}' exceeded expected restoration window ({permit.ExpectedRestoreAt:yyyy-MM-dd HH:mm} UTC). Verify fire-watch coverage or restore service.";
+                    await notifier.NotifyUsersAsync(permit.OrganizationId, recipients, NotificationType.ImpairmentAlert, NotificationSeverity.Critical, title, msg, "/impairments", null, cancellationToken);
+                    await notifier.NotifyRoleMembersAsync(permit.OrganizationId, [RoleNames.RiskEngineer, RoleNames.Administrator, RoleNames.Management], NotificationType.ImpairmentAlert, NotificationSeverity.Critical, title, msg, "/impairments", null, null, cancellationToken);
+                }
+
+                updated += unalerted.Count;
+            }
+        }
+
         var tokenCutoff = now.AddDays(-30);
         var pruned = await db.RefreshTokens
             .Where(t => t.ExpiresAt < tokenCutoff || (t.RevokedAt != null && t.RevokedAt < tokenCutoff))
@@ -410,7 +528,6 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
             _logger.LogInformation("Pruned {Count} expired/revoked refresh tokens.", pruned);
         }
 
-        // Bound IdempotencyRecords table growth (24-hour retention window).
         var idempotencyCutoff = now.AddHours(-24);
         var prunedIdempotency = await db.IdempotencyRecords
             .IgnoreQueryFilters()

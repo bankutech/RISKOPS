@@ -854,6 +854,8 @@ public sealed class QuestPdfReportService : IReportService
         var now = DateTime.UtcNow;
         var curStart = now.AddDays(-windowDays);
         var priorStart = curStart.AddDays(-windowDays);
+        if (facIds.Count == 0)
+            return ([], curStart, now, priorStart);
 
         var findings = await _db.RiskFindings.AsNoTracking()
             .Where(r => facIds.Contains(r.FacilityId) && r.IdentifiedAt >= priorStart && r.IdentifiedAt <= now)
@@ -870,10 +872,17 @@ public sealed class QuestPdfReportService : IReportService
             .Select(a => new { a.FacilityId, a.CompletedAt })
             .ToListAsync(ct);
 
+        var findingsByFac = findings.ToLookup(x => x.FacilityId);
+        var inspectionsByFac = inspections.ToLookup(x => x.FacilityId);
+        var actionsByFac = actions.ToLookup(x => x.FacilityId);
+
         var rows = facilities.Select(f =>
         {
-            var curF = findings.Where(x => x.FacilityId == f.Id && x.IdentifiedAt >= curStart).ToList();
-            var prvF = findings.Where(x => x.FacilityId == f.Id && x.IdentifiedAt < curStart).ToList();
+            var facFindings = findingsByFac[f.Id];
+            var curF = facFindings.Where(x => x.IdentifiedAt >= curStart).ToList();
+            var prvF = facFindings.Where(x => x.IdentifiedAt < curStart).ToList();
+            var facInsp = inspectionsByFac[f.Id];
+            var facAct = actionsByFac[f.Id];
             var curAvg = curF.Count == 0 ? 0 : Math.Round(curF.Average(x => x.CurrentScore), 1);
             var prvAvg = prvF.Count == 0 ? 0 : Math.Round(prvF.Average(x => x.CurrentScore), 1);
             return new HistoricalWindowFacilityRowDto(
@@ -881,10 +890,10 @@ public sealed class QuestPdfReportService : IReportService
                 curF.Count, prvF.Count,
                 curF.Count(x => x.CurrentLevel is RiskLevel.High or RiskLevel.Critical),
                 prvF.Count(x => x.CurrentLevel is RiskLevel.High or RiskLevel.Critical),
-                inspections.Count(x => x.FacilityId == f.Id && x.ApprovedAt >= curStart),
-                inspections.Count(x => x.FacilityId == f.Id && x.ApprovedAt < curStart),
-                actions.Count(x => x.FacilityId == f.Id && x.CompletedAt >= curStart),
-                actions.Count(x => x.FacilityId == f.Id && x.CompletedAt < curStart),
+                facInsp.Count(x => x.ApprovedAt >= curStart),
+                facInsp.Count(x => x.ApprovedAt < curStart),
+                facAct.Count(x => x.CompletedAt >= curStart),
+                facAct.Count(x => x.CompletedAt < curStart),
                 curAvg, prvAvg, Math.Round(curAvg - prvAvg, 1));
         }).ToList();
 

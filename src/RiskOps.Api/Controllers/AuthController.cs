@@ -114,7 +114,7 @@ public sealed class AuthController : ControllerBase
         await _userManager.ResetAccessFailedCountAsync(user);
 
         var roles = (await _userManager.GetRolesAsync(user)).Order().ToList();
-        var summary = new UserSummaryInfo(user.Id, user.OrganizationId, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive, roles);
+        var summary = new UserSummaryInfo(user.Id, user.OrganizationId, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive, roles, user.SecurityStamp);
         var accessToken = _tokenService.GenerateAccessToken(summary);
         var (rawRefresh, refreshHash, refreshExpires) = _tokenService.GenerateRefreshToken();
 
@@ -197,24 +197,61 @@ public sealed class AuthController : ControllerBase
         }
 
         var (newRaw, newHash, newExpires) = _tokenService.GenerateRefreshToken();
-        existing.RevokedAt = DateTime.UtcNow;
-        existing.RevokedByIp = _currentUser.IpAddress;
-        existing.ReplacedByTokenHash = newHash;
-        existing.RevocationReason = "rotated";
-
-        _db.RefreshTokens.Add(new RefreshToken
+        var rotatedAt = DateTime.UtcNow;
+        var nextRefresh = new RefreshToken
         {
             UserId = user.Id,
             TokenHash = newHash,
             ExpiresAt = newExpires,
             CreatedByIp = _currentUser.IpAddress
-        });
-        await _db.SaveChangesAsync(cancellationToken);
+        };
+
+        if (_db.Database.IsRelational())
+        {
+            var strategy = _db.Database.CreateExecutionStrategy();
+            var consumedByRace = await strategy.ExecuteAsync(async () =>
+            {
+                await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+                var affected = await _db.RefreshTokens
+                    .Where(t => t.Id == existing.Id && t.RevokedAt == null)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(t => t.RevokedAt, rotatedAt)
+                        .SetProperty(t => t.RevokedByIp, _currentUser.IpAddress)
+                        .SetProperty(t => t.ReplacedByTokenHash, newHash)
+                        .SetProperty(t => t.RevocationReason, "rotated"),
+                        cancellationToken);
+
+                if (affected == 0)
+                    return true;
+
+                if (_db.Entry(nextRefresh).State == EntityState.Detached)
+                    _db.RefreshTokens.Add(nextRefresh);
+
+                await _db.SaveChangesAsync(cancellationToken);
+                await tx.CommitAsync(cancellationToken);
+                return false;
+            });
+
+            if (consumedByRace)
+            {
+                ClearRefreshCookie();
+                return Unauthorized(new ProblemDetails { Status = 401, Title = "Session Invalid", Detail = "Refresh token was already consumed." });
+            }
+        }
+        else
+        {
+            existing.RevokedAt = rotatedAt;
+            existing.RevokedByIp = _currentUser.IpAddress;
+            existing.ReplacedByTokenHash = newHash;
+            existing.RevocationReason = "rotated";
+            _db.RefreshTokens.Add(nextRefresh);
+            await _db.SaveChangesAsync(cancellationToken);
+        }
 
         SetRefreshCookie(newRaw, newExpires);
 
         var roles = (await _userManager.GetRolesAsync(user)).Order().ToList();
-        var summary = new UserSummaryInfo(user.Id, user.OrganizationId, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive, roles);
+        var summary = new UserSummaryInfo(user.Id, user.OrganizationId, user.Email ?? string.Empty, user.FullName, user.JobTitle, user.IsActive, roles, user.SecurityStamp);
         var accessToken = _tokenService.GenerateAccessToken(summary);
         var authUser = await BuildAuthUserDtoAsync(user, roles, cancellationToken);
 
@@ -265,6 +302,7 @@ public sealed class AuthController : ControllerBase
     public async Task<IActionResult> ChangePassword(
         [FromBody] ChangePasswordRequest request,
         [FromServices] IValidator<ChangePasswordRequest> validator,
+        [FromServices] IUserSessionValidator sessionValidator,
         CancellationToken cancellationToken)
     {
         await validator.ValidateAndThrowAsync(request, cancellationToken);
@@ -282,8 +320,9 @@ public sealed class AuthController : ControllerBase
             throw new ValidationDomainException("Password change failed.", errors);
         }
 
-        // Rotate security stamp and revoke active refresh tokens on password change
+        // Rotate security stamp, evict active JWT cache entry, and revoke active refresh tokens on password change
         await _userManager.UpdateSecurityStampAsync(user);
+        sessionValidator.InvalidateUser(user.Id);
         var active = await _db.RefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
             .ToListAsync(cancellationToken);

@@ -576,7 +576,6 @@ export interface ReportMetadataDto {
   requiresFacilitySelection: boolean;
 }
 
-// Notifications
 export type NotificationType =
   | 'InspectionAssigned'
   | 'InspectionSubmitted'
@@ -626,7 +625,6 @@ export interface NotificationPreferenceDto {
   updatedAt?: string | null;
 }
 
-// Custom Inspection Templates
 export interface InspectionTemplateItemDto {
   id: string;
   category: RiskCategory;
@@ -646,7 +644,6 @@ export interface InspectionTemplateDto {
   updatedAt?: string | null;
 }
 
-// Escalation Policy
 export interface EscalationPolicyDto {
   tier1MaxDays: number;
   tier2MaxDays: number;
@@ -655,7 +652,6 @@ export interface EscalationPolicyDto {
   updatedAt?: string | null;
 }
 
-// Advanced Risk Intelligence
 export interface FacilityRiskRankingDto {
   rank: number;
   facilityId: string;

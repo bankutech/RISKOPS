@@ -2,7 +2,6 @@ using RiskOps.Domain.Enums;
 
 namespace RiskOps.Application.DTOs;
 
-// Inspections
 public sealed record InspectionSummaryDto(
     Guid Id,
     string InspectionNumber,
@@ -108,7 +107,6 @@ public sealed record UpsertInspectionItemRequest(
 
 public sealed record InspectionReviewRequest(string? ReviewNotes);
 
-// Risk Findings & Assessments
 public sealed record RiskFindingSummaryDto(
     Guid Id,
     string FindingCode,
@@ -211,7 +209,6 @@ public sealed record UpdateRiskFindingRequest(
     string RecommendedAction,
     string? RowVersion);
 
-// Corrective Actions
 public sealed record CorrectiveActionSummaryDto(
     Guid Id,
     string ActionCode,
@@ -320,7 +317,6 @@ public sealed record RejectActionRequest(string Reason);
 public sealed record CancelActionRequest(string Reason);
 public sealed record AddActionCommentRequest(string Body, bool IsTechnicalNote = false);
 
-// Attachments & Audit
 public sealed record AttachmentDto(
     Guid Id,
     AttachmentEntityType EntityType,
@@ -351,7 +347,6 @@ public sealed record AuditLogDto(
     string? IpAddress,
     DateTime OccurredAt);
 
-// Analytics & Dashboard
 public sealed record CategoryCountDto(string Category, int Count);
 public sealed record RiskLevelCountDto(RiskLevel Level, int Count);
 public sealed record MatrixCellDto(int Likelihood, int Severity, int Score, RiskLevel Level, int Count);

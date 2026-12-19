@@ -209,30 +209,33 @@ export function RiskMatrix({ cells, onCellClick }: RiskMatrixProps) {
   return (
     <div>
       <div className="matrix-grid" role="grid" aria-label="5 by 5 Risk Matrix (Likelihood vs Severity)">
-        <div className="matrix-axis-label" title="Likelihood vs Severity">L\S</div>
-        {[1, 2, 3, 4, 5].map((s) => (
-          <div key={`sh-${s}`} className="matrix-axis-label">S{s}</div>
-        ))}
+        <div className="matrix-row" role="row">
+          <div className="matrix-axis-label" role="columnheader" title="Likelihood vs Severity">L\S</div>
+          {[1, 2, 3, 4, 5].map((s) => (
+            <div key={`sh-${s}`} className="matrix-axis-label" role="columnheader">S{s}</div>
+          ))}
+        </div>
         {[5, 4, 3, 2, 1].map((l) => (
-          <div key={`row-${l}`} style={{ display: 'contents' }}>
-            <div className="matrix-axis-label">L{l}</div>
+          <div key={`row-${l}`} className="matrix-row" role="row">
+            <div className="matrix-axis-label" role="rowheader">L{l}</div>
             {[1, 2, 3, 4, 5].map((s) => {
               const cell = cellMap.get(`${l}-${s}`);
               const score = cell?.score ?? l * s;
               const level = cell?.level ?? 'Low';
               const count = cell?.count ?? 0;
               return (
-                <button
-                  key={`${l}-${s}`}
-                  type="button"
-                  className={`matrix-cell level-${level} ${count === 0 ? 'zero' : ''}`}
-                  onClick={() => onCellClick?.(l, s)}
-                  title={`Likelihood ${l} × Severity ${s} = Score ${score} (${level}): ${count} open finding(s)`}
-                  aria-label={`Likelihood ${l}, Severity ${s}, Score ${score}, ${level}, ${count} open findings`}
-                >
-                  <span className="matrix-cell-score">{score}</span>
-                  <span className="matrix-cell-count">{count}</span>
-                </button>
+                <div key={`${l}-${s}`} className="matrix-gridcell" role="gridcell">
+                  <button
+                    type="button"
+                    className={`matrix-cell level-${level} ${count === 0 ? 'zero' : ''}`}
+                    onClick={() => onCellClick?.(l, s)}
+                    title={`Likelihood ${l} × Severity ${s} = Score ${score} (${level}): ${count} open finding(s)`}
+                    aria-label={`Likelihood ${l}, Severity ${s}, Score ${score}, ${level}, ${count} open findings`}
+                  >
+                    <span className="matrix-cell-score">{score}</span>
+                    <span className="matrix-cell-count">{count}</span>
+                  </button>
+                </div>
               );
             })}
           </div>

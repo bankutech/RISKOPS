@@ -2,7 +2,6 @@ using RiskOps.Domain.Enums;
 
 namespace RiskOps.Application.DTOs;
 
-// Notifications
 public sealed record NotificationDto(
     Guid Id,
     NotificationType Type,
@@ -47,7 +46,6 @@ public sealed record BroadcastAnnouncementRequest(
 
 public sealed record BroadcastAnnouncementResponse(int RecipientCount);
 
-// Custom Inspection Templates
 public sealed record InspectionTemplateItemDto(
     Guid Id,
     RiskCategory Category,
@@ -77,7 +75,6 @@ public sealed record UpsertInspectionTemplateRequest(
     bool IsActive,
     IReadOnlyList<UpsertInspectionTemplateItemRequest> Items);
 
-// Escalation Policy
 public sealed record EscalationPolicyDto(
     int Tier1MaxDays,
     int Tier2MaxDays,
@@ -91,7 +88,6 @@ public sealed record UpdateEscalationPolicyRequest(
     int ReminderLeadDays,
     string? Notes);
 
-// Advanced Risk Intelligence
 public sealed record FacilityRiskRankingDto(
     int Rank,
     Guid FacilityId,
@@ -146,7 +142,6 @@ public sealed record RiskIntelligenceDto(
     IReadOnlyList<ReassessmentRecommendationDto> ReassessmentRecommendations,
     string IndexDisclaimer);
 
-// Risk Scoring Threshold What-If Impact Preview
 public sealed record ScoringBandShiftDto(
     RiskLevel FromLevel,
     RiskLevel ToLevel,
@@ -160,7 +155,6 @@ public sealed record ScoringImpactPreviewDto(
     int DowngradedCount,
     IReadOnlyList<ScoringBandShiftDto> Shifts);
 
-// Fire-Protection Impairment (Red-Tag Permit)
 public sealed record ImpairmentPermitDto(
     Guid Id,
     string PermitCode,
@@ -204,5 +198,6 @@ public sealed record CreateImpairmentPermitRequest(
     DateTime ExpectedRestoreAt,
     bool ActivateImmediately = false);
 
-public sealed record RestoreImpairmentRequest(string RestorationNotes);
-public sealed record CancelImpairmentRequest(string Reason);
+public sealed record ActivateImpairmentRequest(string? RowVersion = null);
+public sealed record RestoreImpairmentRequest(string RestorationNotes, string? RowVersion = null);
+public sealed record CancelImpairmentRequest(string Reason, string? RowVersion = null);

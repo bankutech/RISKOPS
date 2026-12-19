@@ -15,9 +15,10 @@ RUN dotnet publish src/RiskOps.Api/RiskOps.Api.csproj -c Release -o /app/publish
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-# Install curl for container HEALTHCHECK and fontconfig/freetype libraries required by QuestPDF/Skia on Linux.
+# Install curl for container HEALTHCHECK plus fontconfig/freetype and DejaVu TrueType fonts required by QuestPDF/Skia on Linux.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl libfontconfig1 libfreetype6 \
+    && apt-get install -y --no-install-recommends curl libfontconfig1 libfreetype6 fonts-dejavu-core \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r riskops && useradd -r -g riskops -d /app -s /usr/sbin/nologin riskops \
     && mkdir -p /app/uploads && chown -R riskops:riskops /app

@@ -1070,4 +1070,148 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.NotEmpty(logs.Items);
         Assert.All(logs.Items, l => Assert.Contains("login", l.ActionType, StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task ChangePasswordAndDeactivation_ImmediatelyInvalidateExistingAccessTokens()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _1 = adminClient;
+
+        var email = $"revoke-{Guid.NewGuid():N}@apexindustrial.demo";
+        var initialPw = RiskOpsWebAppFactory.TestDemoPassword;
+        var createResp = await adminClient.PostAsJsonAsync("/api/v1/admin/users",
+            new CreateUserRequest(email, "Revoke Check User", "Engineer", initialPw, [RoleNames.RiskEngineer], []));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<UserDto>(JsonOpts);
+        Assert.NotNull(created);
+
+        // User obtains an active access token and verifies /me returns 200 OK
+        var (userClient, _) = await LoginAsync(email);
+        using var _2 = userClient;
+        Assert.Equal(HttpStatusCode.OK, (await userClient.GetAsync("/api/v1/auth/me")).StatusCode);
+
+        // Rotating password immediately invalidates that existing JWT on next request (within 15s cache window too)
+        var rotatedPw = "Rotated#JwtCheck2026!";
+        Assert.Equal(HttpStatusCode.NoContent,
+            (await userClient.PostAsJsonAsync("/api/v1/auth/change-password", new ChangePasswordRequest(initialPw, rotatedPw))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await userClient.GetAsync("/api/v1/auth/me")).StatusCode);
+
+        // Login with new password -> valid token -> admin deactivates user -> token immediately returns 401
+        using var freshClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var loginResp = await freshClient.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(email, rotatedPw));
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+        var freshAuth = await loginResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOpts);
+        Assert.NotNull(freshAuth);
+        freshClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", freshAuth.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await freshClient.GetAsync("/api/v1/auth/me")).StatusCode);
+
+        var deactivateResp = await adminClient.PutAsJsonAsync($"/api/v1/admin/users/{created.Id}",
+            new UpdateUserRequest(created.FullName, created.JobTitle, IsActive: false, [RoleNames.RiskEngineer], []));
+        Assert.Equal(HttpStatusCode.OK, deactivateResp.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await freshClient.GetAsync("/api/v1/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task NonAdminDashboardAndFacilityOverview_ScrubSensitiveAuditPayloadsAndOrgEvents()
+    {
+        var (managerClient, managerAuth) = await LoginAsync("manager@apexindustrial.demo");
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _1 = managerClient;
+        using var _2 = engClient;
+
+        var dash = await managerClient.GetFromJsonAsync<DashboardDto>("/api/v1/analytics/dashboard", JsonOpts);
+        Assert.NotNull(dash);
+        Assert.All(dash.RecentActivities, ev =>
+        {
+            Assert.Null(ev.PreviousValueJson);
+            Assert.Null(ev.NewValueJson);
+            Assert.Null(ev.MetadataJson);
+            Assert.Null(ev.IpAddress);
+            Assert.Null(ev.CorrelationId);
+            Assert.True(ev.FacilityId.HasValue);
+            Assert.Contains(ev.FacilityId!.Value, managerAuth.User.AssignedFacilityIds);
+            Assert.False(ev.ActionType.StartsWith("Auth.", StringComparison.OrdinalIgnoreCase));
+            Assert.False(ev.ActionType.StartsWith("User.", StringComparison.OrdinalIgnoreCase));
+        });
+
+        var engDash = await engClient.GetFromJsonAsync<DashboardDto>("/api/v1/analytics/dashboard", JsonOpts);
+        Assert.NotNull(engDash);
+        Assert.All(engDash.RecentActivities, ev =>
+        {
+            Assert.Null(ev.PreviousValueJson);
+            Assert.Null(ev.NewValueJson);
+            Assert.Null(ev.MetadataJson);
+            Assert.Null(ev.IpAddress);
+            Assert.Null(ev.CorrelationId);
+            Assert.False(ev.ActionType.StartsWith("Auth.", StringComparison.OrdinalIgnoreCase));
+            Assert.False(ev.ActionType.StartsWith("User.", StringComparison.OrdinalIgnoreCase));
+        });
+
+        var facId = managerAuth.User.AssignedFacilityIds[0];
+        var overview = await managerClient.GetFromJsonAsync<FacilityOverviewDto>($"/api/v1/facilities/{facId}/overview", JsonOpts);
+        Assert.NotNull(overview);
+        Assert.All(overview.RecentActivity, ev =>
+        {
+            Assert.Null(ev.PreviousValueJson);
+            Assert.Null(ev.NewValueJson);
+            Assert.Null(ev.MetadataJson);
+            Assert.Null(ev.IpAddress);
+            Assert.Null(ev.CorrelationId);
+        });
+    }
+
+    [Fact]
+    public async Task ImpairmentConcurrency_OverdueEscalation_AndInspectionReportFacilityAudit_Work()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _1 = adminClient;
+
+        var facs = await adminClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+        var facId = facs.Items[0].Id;
+
+        var insps = await adminClient.GetFromJsonAsync<PagedResult<InspectionSummaryDto>>($"/api/v1/inspections?facilityId={facId}&pageSize=1", JsonOpts);
+        Assert.NotNull(insps);
+        var inspId = insps.Items[0].Id;
+
+        // 1. Inspection PDF report writes FacilityId into AuditLog
+        var pdfResp = await adminClient.GetAsync($"/api/v1/reports/inspections/{inspId}");
+        Assert.Equal(HttpStatusCode.OK, pdfResp.StatusCode);
+
+        // 2. Create expired Active Impairment Permit -> stale RowVersion fails 409; worker alerts once per 24h
+        var expiredStart = DateTime.UtcNow.AddHours(-8);
+        var expiredRestore = DateTime.UtcNow.AddHours(-2);
+        var createResp = await adminClient.PostAsJsonAsync("/api/v1/impairments",
+            new CreateImpairmentPermitRequest(
+                facId, null, $"Overdue Sprinkler {Guid.NewGuid():N}"[..32], "Leak test",
+                false, null, "Portable extinguishers staged.", expiredStart, expiredRestore, true));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var permit = await createResp.Content.ReadFromJsonAsync<ImpairmentPermitDto>(JsonOpts);
+        Assert.NotNull(permit);
+        Assert.True(permit.IsOverdue);
+
+        var staleRestore = await adminClient.PostAsJsonAsync($"/api/v1/impairments/{permit.Id}/restore",
+            new RestoreImpairmentRequest("Stale concurrency check", Convert.ToBase64String(new byte[] { 9, 9, 9, 9 })));
+        Assert.Equal(HttpStatusCode.Conflict, staleRestore.StatusCode);
+
+        var worker = new RiskOps.Infrastructure.Services.OverdueEscalationBackgroundService(
+            _factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Options.Options.Create(new OverdueEscalationOptions { Enabled = true, IntervalMinutes = 30 }),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RiskOps.Infrastructure.Services.OverdueEscalationBackgroundService>.Instance);
+
+        await worker.RunEscalationPassAsync(CancellationToken.None);
+        await worker.RunEscalationPassAsync(CancellationToken.None); // Second pass must deduplicate within 24h
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+        var inspReportAudit = await db.AuditLogs.AsNoTracking()
+            .OrderByDescending(a => a.OccurredAt)
+            .FirstOrDefaultAsync(a => a.ActionType == "Report.Generated" && a.EntityId == $"inspection:{inspId}");
+        Assert.NotNull(inspReportAudit);
+        Assert.Equal(facId, inspReportAudit.FacilityId);
+
+        var impairmentEscCount = await db.AuditLogs.AsNoTracking()
+            .CountAsync(a => a.ActionType == "ImpairmentPermit.OverdueEscalated" && a.EntityId == permit.Id.ToString());
+        Assert.Equal(1, impairmentEscCount);
+    }
 }

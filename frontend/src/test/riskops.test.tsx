@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Route, Routes } from 'react-router-dom';
 import { RiskDetailPage } from '../pages/RiskDetailPage';
 import { AdministrationPage } from '../pages/AdministrationPage';
+import { ReportsPage } from '../pages/ReportsPage';
 import { AuthProvider } from '../auth/AuthContext';
 import { ToastProvider } from '../components/ToastContext';
 import { LoginPage } from '../pages/LoginPage';
@@ -141,13 +142,19 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email or password.');
   });
 
-  it('renders interactive 5x5 RiskMatrix and emits clicked L/S coordinates', async () => {
+  it('renders interactive 5x5 RiskMatrix with WAI-ARIA grid semantics and emits clicked L/S coordinates', async () => {
     const cells: MatrixCellDto[] = [
       { likelihood: 4, severity: 5, score: 20, level: 'Critical', count: 3 },
       { likelihood: 1, severity: 1, score: 1, level: 'Low', count: 0 },
     ];
     const onCellClick = vi.fn();
     render(<RiskMatrix cells={cells} onCellClick={onCellClick} />);
+
+    expect(screen.getByRole('grid', { name: /5 by 5 Risk Matrix/i })).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(6);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(6);
+    expect(screen.getAllByRole('rowheader')).toHaveLength(5);
+    expect(screen.getAllByRole('gridcell')).toHaveLength(25);
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /Likelihood 4, Severity 5, Score 20, Critical, 3 open findings/i }));
@@ -440,14 +447,79 @@ describe('RiskOps UI Components & Auth Visibility', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Quick jump command palette' });
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Red-Tag Impairments' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Administration' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Audit Logs' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Red-Tag Impairments' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Administration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Audit Logs' })).not.toBeInTheDocument();
 
     const search = screen.getByLabelText(/Search pages, facilities/);
     await user.type(search, 'impair');
-    expect(screen.getByRole('button', { name: 'Red-Tag Impairments' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Risk Register' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Red-Tag Impairments' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Risk Register' })).not.toBeInTheDocument();
+
+    // Keyboard ArrowDown / Enter activates selected option cleanly
+    await user.keyboard('{ArrowDown}{ArrowUp}{Enter}');
+    expect(screen.queryByRole('dialog', { name: 'Quick jump command palette' })).not.toBeInTheDocument();
+  });
+
+  it('scopes inspection selector by facility and validates date range in ReportsPage', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-rep',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-rep', organizationId: 'o-1', organizationName: 'Apex Industrial', isDemoOrganization: false,
+            email: 'admin@apexindustrial.demo', fullName: 'Admin User', roles: ['Administrator'], assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/reports/catalog')) {
+        return new Response(JSON.stringify([
+          { reportKey: 'facility-risk', title: 'Facility Risk Engineering Report', description: 'Desc', format: 'PDF', requiresFacilitySelection: false },
+          { reportKey: 'inspection', title: 'Digital Inspection Report', description: 'Desc', format: 'PDF', requiresFacilitySelection: true },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/facilities/options')) {
+        return new Response(JSON.stringify([
+          { id: 'fac-1', code: 'FAC-0001', name: 'Pune Plant', type: 'Manufacturing', status: 'Active' },
+          { id: 'fac-2', code: 'FAC-0002', name: 'Chennai Hub', type: 'Warehouse', status: 'Active' },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/inspections')) {
+        const items = url.includes('facilityId=fac-2')
+          ? []
+          : [{ id: 'ins-1', inspectionNumber: 'INS-2026-0001', facilityId: 'fac-1', facilityCode: 'FAC-0001', facilityName: 'Pune Plant', title: 'Q4 Audit', type: 'Scheduled', status: 'Approved', leadInspectorId: 'u-1', leadInspectorName: 'Eng', scheduledDate: '2026-12-01T00:00:00Z', assetCount: 1, itemCount: 5, failedItemCount: 0, findingsCount: 0 }];
+        return new Response(JSON.stringify({ items, page: 1, pageSize: 50, totalCount: items.length, totalPages: 1, hasPreviousPage: false, hasNextPage: false }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reports']}>
+          <ToastProvider>
+            <AuthProvider>
+              <ReportsPage />
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByText(/FAC-0001 · INS-2026-0001/)).toBeInTheDocument());
+
+    await user.selectOptions(screen.getByLabelText('Facility Scope'), 'fac-2');
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('facilityId=fac-2'), expect.anything()));
+    expect(await screen.findByText('No inspections available in current scope')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('From Date'), '2026-12-15');
+    await user.type(screen.getByLabelText('To Date'), '2026-12-01');
+    expect(await screen.findByText(/From Date must be on or before To Date/)).toBeInTheDocument();
   });
 
   it('renders ScoringImpactPreview card after clicking Preview Impact in AdministrationPage', async () => {

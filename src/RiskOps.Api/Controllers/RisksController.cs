@@ -72,7 +72,6 @@ public sealed class RisksController : ControllerBase
         };
 
         var total = await query.CountAsync(cancellationToken);
-        // Server-side SQL projection computes OpenActionsCount without hydrating CorrectiveActions rows.
         var rows = await query
             .Skip((pageQuery.Page - 1) * pageQuery.PageSize)
             .Take(pageQuery.PageSize)
@@ -316,7 +315,6 @@ public sealed class RisksController : ControllerBase
             finding.Status
         };
 
-        // Append-only assessment record preserves full historical scoring trail
         _db.RiskAssessments.Add(new RiskAssessment
         {
             OrganizationId = _currentUser.OrganizationId,

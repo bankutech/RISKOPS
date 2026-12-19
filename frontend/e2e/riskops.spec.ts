@@ -159,7 +159,8 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
     await expect(cmdDialog).toBeVisible();
     await cmdDialog.getByLabel(/Search pages, facilities/).fill('impair');
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'command-palette.png') });
-    await cmdDialog.getByRole('button', { name: 'Red-Tag Impairments' }).click();
+    await expect(cmdDialog.getByRole('option', { name: 'Red-Tag Impairments' })).toBeVisible();
+    await cmdDialog.getByLabel(/Search pages, facilities/).press('Enter');
     await expect(page).toHaveURL('/impairments');
 
     // Responsive mobile viewport (390x844) drawer + overflow check

@@ -1,6 +1,7 @@
 using FluentValidation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using RiskOps.Application.Abstractions;
 using RiskOps.Application.Common;
@@ -163,11 +164,15 @@ public sealed class ImpairmentsController : ControllerBase
 
     [HttpPost("{id:guid}/activate")]
     [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer},{RoleNames.FacilityManager}")]
-    public async Task<ActionResult<ImpairmentPermitDto>> Activate(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<ImpairmentPermitDto>> Activate(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ActivateImpairmentRequest? request,
+        CancellationToken cancellationToken)
     {
         var permit = await _db.ImpairmentPermits.FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new NotFoundException("ImpairmentPermit", id);
         await _facilityAccess.EnsureFacilityAccessAsync(permit.FacilityId, cancellationToken);
+        CodeAndConcurrencyHelper.EnsureRowVersionMatches(permit.RowVersion, request?.RowVersion);
 
         var prev = permit.Status;
         ImpairmentWorkflow.EnsureTransition(prev, ImpairmentStatus.Active);
@@ -195,6 +200,7 @@ public sealed class ImpairmentsController : ControllerBase
         var permit = await _db.ImpairmentPermits.FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new NotFoundException("ImpairmentPermit", id);
         await _facilityAccess.EnsureFacilityAccessAsync(permit.FacilityId, cancellationToken);
+        CodeAndConcurrencyHelper.EnsureRowVersionMatches(permit.RowVersion, request.RowVersion);
 
         var prev = permit.Status;
         ImpairmentWorkflow.EnsureTransition(prev, ImpairmentStatus.Restored);
@@ -230,6 +236,7 @@ public sealed class ImpairmentsController : ControllerBase
         var permit = await _db.ImpairmentPermits.FirstOrDefaultAsync(p => p.Id == id, cancellationToken)
             ?? throw new NotFoundException("ImpairmentPermit", id);
         await _facilityAccess.EnsureFacilityAccessAsync(permit.FacilityId, cancellationToken);
+        CodeAndConcurrencyHelper.EnsureRowVersionMatches(permit.RowVersion, request.RowVersion);
 
         var prev = permit.Status;
         ImpairmentWorkflow.EnsureTransition(prev, ImpairmentStatus.Cancelled);

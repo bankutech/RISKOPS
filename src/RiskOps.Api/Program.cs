@@ -19,26 +19,22 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Suppress Server: Kestrel banner and bound global request body size above multipart upload cap (12 MB endpoint cap).
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.AddServerHeader = false;
     options.Limits.MaxRequestBodySize = 15 * 1024 * 1024;
 });
 
-// Drain in-flight requests and PDF renders cleanly on container SIGTERM / App Service recycle.
 builder.Services.Configure<HostOptions>(options =>
 {
     options.ShutdownTimeout = TimeSpan.FromSeconds(20);
 });
 
-// Structured logging via Serilog (redacts sensitive headers/tokens by design)
 builder.Host.UseSerilog((ctx, services, cfg) => cfg
     .ReadFrom.Configuration(ctx.Configuration)
     .Enrich.FromLogContext()
     .WriteTo.Console(outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {CorrelationId} {Message:lj}{NewLine}{Exception}"));
 
-// Optional Azure Application Insights telemetry (activated only when connection string is provided)
 var aiConnectionString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]
                          ?? builder.Configuration["ApplicationInsights:ConnectionString"];
 if (!string.IsNullOrWhiteSpace(aiConnectionString))
@@ -53,7 +49,6 @@ builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddRiskOpsApplication();
 builder.Services.AddRiskOpsInfrastructure(builder.Configuration, configureDefaultSqlServer: !skipDefaultSqlServer);
 
-// Authentication: JWT Bearer (short-lived access token in memory + HttpOnly refresh cookie)
 var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
 var jwtOptions = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey) ||
@@ -85,22 +80,39 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             NameClaimType = System.Security.Claims.ClaimTypes.Name,
             RoleClaimType = System.Security.Claims.ClaimTypes.Role
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var sub = context.Principal?.FindFirst("sub")?.Value
+                          ?? context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                if (!Guid.TryParse(sub, out var userId))
+                {
+                    context.Fail("Invalid subject claim.");
+                    return;
+                }
+
+                var tokenStamp = context.Principal?.FindFirst("security_stamp")?.Value;
+                var sessionValidator = context.HttpContext.RequestServices.GetRequiredService<IUserSessionValidator>();
+                if (!await sessionValidator.IsSessionValidAsync(userId, tokenStamp, context.HttpContext.RequestAborted))
+                {
+                    context.Fail("Session invalidated or user account inactive.");
+                }
+            }
+        };
     });
 
 builder.Services.AddAuthorization();
 
-// Controllers with clean string enums in JSON payloads
 builder.Services.AddControllers()
     .AddJsonOptions(opts =>
     {
         opts.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
     });
 
-// Global RFC 9457 ProblemDetails exception handling
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
-// Strict CORS allowlist (also bound via IOptions<CorsOptions> for Origin CSRF checks in AuthController)
 builder.Services.Configure<CorsOptions>(builder.Configuration.GetSection(CorsOptions.SectionName));
 var corsOptions = builder.Configuration.GetSection(CorsOptions.SectionName).Get<CorsOptions>() ?? new CorsOptions();
 if (builder.Environment.IsProduction() && corsOptions.AllowedOrigins.Any(o => o.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
@@ -118,7 +130,6 @@ builder.Services.AddCors(options =>
     });
 });
 
-// Request timeouts prevent hung connections from exhausting App Service thread pool workers.
 builder.Services.AddRequestTimeouts(options =>
 {
     options.DefaultPolicy = new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutPolicy
@@ -128,8 +139,7 @@ builder.Services.AddRequestTimeouts(options =>
     options.AddPolicy("reports", TimeSpan.FromSeconds(60));
 });
 
-// Opt-in reverse-proxy forwarded headers (enable behind Azure App Service / trusted LB only,
-// avoiding spoofable X-Forwarded-For bypass of per-IP rate limiting when exposed directly).
+// Enable ReverseProxy:Enabled only behind trusted load balancers (Azure App Service) so X-Forwarded-For cannot be spoofed.
 if (builder.Configuration.GetValue<bool>("ReverseProxy:Enabled"))
 {
     builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
@@ -140,8 +150,6 @@ if (builder.Configuration.GetValue<bool>("ReverseProxy:Enabled"))
     });
 }
 
-// Per-client partitioned rate limiting on auth (by IP) and file uploads (by authenticated user or IP)
-// so one abusive client cannot exhaust the global bucket and lock out other users.
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -174,7 +182,6 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 
-// Native ASP.NET Core OpenAPI 3.1 + Bearer security scheme
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer((document, _, _) =>
@@ -197,7 +204,6 @@ builder.Services.AddOpenApi(options =>
         return Task.CompletedTask;
     });
 
-    // Attach Bearer security requirement to authorized endpoints so Swagger UI sends the Authorization header.
     options.AddOperationTransformer((operation, context, _) =>
     {
         var metadata = context.Description.ActionDescriptor.EndpointMetadata;
@@ -215,7 +221,6 @@ builder.Services.AddOpenApi(options =>
     });
 });
 
-// Health checks (liveness + database readiness)
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live"])
     .AddDbContextCheck<RiskOpsDbContext>("database", failureStatus: HealthStatus.Unhealthy, tags: ["ready"]);
@@ -231,7 +236,6 @@ app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseSerilogRequestLogging(opts =>
 {
-    // Log path only (no query strings) to avoid recording filter PII or identifiers in access logs.
     opts.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0} ms";
     opts.GetLevel = (ctx, _, ex) =>
         ex is not null || ctx.Response.StatusCode >= 500 ? Serilog.Events.LogEventLevel.Error
@@ -259,8 +263,8 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseCors("RiskOpsWeb");
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

@@ -42,6 +42,7 @@ export function ActionDetailPage() {
     void qc.invalidateQueries({ queryKey: ['action-detail', id] });
     void qc.invalidateQueries({ queryKey: ['actions'] });
     void qc.invalidateQueries({ queryKey: ['dashboard'] });
+    void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
   };
 
   const callAction = useMutation({

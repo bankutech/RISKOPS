@@ -98,12 +98,14 @@ public sealed class AssetsController : ControllerBase
             .ToListAsync(cancellationToken);
 
         var assetIds = assets.Select(a => a.Id).ToList();
-        var openFindings = await _db.RiskFindings.AsNoTracking()
-            .Where(r => r.AssetId != null && assetIds.Contains(r.AssetId.Value) &&
-                        (r.Status == RiskFindingStatus.Open || r.Status == RiskFindingStatus.InRemediation))
-            .GroupBy(r => r.AssetId!.Value)
-            .Select(g => new { g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+        var openFindings = assetIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await _db.RiskFindings.AsNoTracking()
+                .Where(r => r.AssetId != null && assetIds.Contains(r.AssetId.Value) &&
+                            (r.Status == RiskFindingStatus.Open || r.Status == RiskFindingStatus.InRemediation))
+                .GroupBy(r => r.AssetId!.Value)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
 
         var items = assets.Select(a => MapAssetDto(a, openFindings.GetValueOrDefault(a.Id))).ToList();
         return Ok(new PagedResult<AssetDto>(items, pageQuery.Page, pageQuery.PageSize, total));

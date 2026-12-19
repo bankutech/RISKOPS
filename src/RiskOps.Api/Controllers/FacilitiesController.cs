@@ -140,6 +140,7 @@ public sealed class FacilitiesController : ControllerBase
             .Select(g => new { Level = g.Key, Count = g.Count() })
             .ToListAsync(cancellationToken);
 
+        var isAdmin = _currentUser.IsInRole(RoleNames.Administrator);
         var activity = await _db.AuditLogs.AsNoTracking()
             .Where(al => al.OrganizationId == _currentUser.OrganizationId && al.FacilityId == id)
             .OrderByDescending(al => al.OccurredAt)
@@ -147,8 +148,12 @@ public sealed class FacilitiesController : ControllerBase
             .Select(al => new AuditLogDto(
                 al.Id, al.OrganizationId, al.FacilityId, facility.Name,
                 al.UserId, al.UserEmail, al.ActionType, al.EntityType, al.EntityId,
-                al.PreviousValueJson, al.NewValueJson, al.MetadataJson,
-                al.CorrelationId, al.IpAddress, al.OccurredAt))
+                isAdmin ? al.PreviousValueJson : null,
+                isAdmin ? al.NewValueJson : null,
+                isAdmin ? al.MetadataJson : null,
+                isAdmin ? al.CorrelationId : null,
+                isAdmin ? al.IpAddress : null,
+                al.OccurredAt))
             .ToListAsync(cancellationToken);
 
         return Ok(new FacilityOverviewDto(

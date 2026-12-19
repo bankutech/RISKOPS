@@ -42,7 +42,6 @@ public sealed class InspectionsController : ControllerBase
         _notifications = notifications;
     }
 
-    // --- Custom Inspection Templates ---
     [HttpGet("templates")]
     public async Task<ActionResult<IReadOnlyList<InspectionTemplateDto>>> GetTemplates(
         [FromQuery] bool activeOnly = false,
@@ -53,11 +52,13 @@ public sealed class InspectionsController : ControllerBase
 
         var templates = await query.OrderBy(t => t.Name).ToListAsync(cancellationToken);
         var templateIds = templates.Select(t => t.Id).ToList();
-        var usageCounts = await _db.Inspections.AsNoTracking()
-            .Where(i => i.TemplateId.HasValue && templateIds.Contains(i.TemplateId.Value))
-            .GroupBy(i => i.TemplateId!.Value)
-            .Select(g => new { g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+        var usageCounts = templateIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await _db.Inspections.AsNoTracking()
+                .Where(i => i.TemplateId.HasValue && templateIds.Contains(i.TemplateId.Value))
+                .GroupBy(i => i.TemplateId!.Value)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
 
         return Ok(templates.Select(MapTemplateDto).ToList());
 
@@ -742,59 +743,84 @@ public sealed class InspectionsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(request?.ReviewNotes))
             inspection.ReviewNotes = request.ReviewNotes.Trim();
 
-        // Automatically schedule the next Draft occurrence once for recurring inspections.
+        // Automatically schedule the next Draft occurrence atomically alongside approval.
         Inspection? spawnedNext = null;
-        if (inspection.RecurrenceIntervalDays.HasValue && inspection.SpawnedNextInspectionId is null)
+        async Task CommitApprovalAsync()
         {
-            var nextDate = CorrectiveActionWorkflow.CalculateNextScheduledDate(inspection.ScheduledDate, inspection.RecurrenceIntervalDays.Value);
-            spawnedNext = new Inspection
+            if (spawnedNext is not null)
             {
-                OrganizationId = _currentUser.OrganizationId,
-                InspectionNumber = string.Empty,
-                FacilityId = inspection.FacilityId,
-                LeadInspectorId = inspection.LeadInspectorId,
-                Title = inspection.Title,
-                Type = inspection.Type,
-                Status = InspectionStatus.Draft,
-                ScheduledDate = nextDate,
-                ScopeSummary = inspection.ScopeSummary,
-                TemplateId = inspection.TemplateId,
-                RecurrenceIntervalDays = inspection.RecurrenceIntervalDays,
-                NextScheduledDate = nextDate.AddDays(inspection.RecurrenceIntervalDays.Value)
-            };
-
-            foreach (var ia in inspection.InspectionAssets)
-            {
-                spawnedNext.InspectionAssets.Add(new InspectionAsset
-                {
-                    OrganizationId = _currentUser.OrganizationId,
-                    AssetId = ia.AssetId
-                });
-            }
-            foreach (var item in inspection.Items.OrderBy(ii => ii.SortOrder))
-            {
-                spawnedNext.Items.Add(new InspectionItem
-                {
-                    OrganizationId = _currentUser.OrganizationId,
-                    AssetId = item.AssetId,
-                    Category = item.Category,
-                    Prompt = item.Prompt,
-                    Response = InspectionItemResponse.Pending,
-                    SortOrder = item.SortOrder
-                });
+                _db.Entry(spawnedNext).State = EntityState.Detached;
+                spawnedNext = null;
+                inspection.SpawnedNextInspectionId = null;
             }
 
-            _db.Inspections.Add(spawnedNext);
-            await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
-                _db,
-                ct => CodeAndConcurrencyHelper.NextInspectionNumberAsync(_db, _currentUser.OrganizationId, nextDate.Year, ct),
-                nextNum => spawnedNext.InspectionNumber = nextNum,
-                cancellationToken);
+            if (inspection.RecurrenceIntervalDays.HasValue && inspection.SpawnedNextInspectionId is null)
+            {
+                var nextDate = CorrectiveActionWorkflow.CalculateNextScheduledDate(inspection.ScheduledDate, inspection.RecurrenceIntervalDays.Value);
+                spawnedNext = new Inspection
+                {
+                    OrganizationId = _currentUser.OrganizationId,
+                    InspectionNumber = string.Empty,
+                    FacilityId = inspection.FacilityId,
+                    LeadInspectorId = inspection.LeadInspectorId,
+                    Title = inspection.Title,
+                    Type = inspection.Type,
+                    Status = InspectionStatus.Draft,
+                    ScheduledDate = nextDate,
+                    ScopeSummary = inspection.ScopeSummary,
+                    TemplateId = inspection.TemplateId,
+                    RecurrenceIntervalDays = inspection.RecurrenceIntervalDays,
+                    NextScheduledDate = nextDate.AddDays(inspection.RecurrenceIntervalDays.Value)
+                };
 
-            inspection.SpawnedNextInspectionId = spawnedNext.Id;
+                foreach (var ia in inspection.InspectionAssets)
+                {
+                    spawnedNext.InspectionAssets.Add(new InspectionAsset
+                    {
+                        OrganizationId = _currentUser.OrganizationId,
+                        AssetId = ia.AssetId
+                    });
+                }
+                foreach (var item in inspection.Items.OrderBy(ii => ii.SortOrder))
+                {
+                    spawnedNext.Items.Add(new InspectionItem
+                    {
+                        OrganizationId = _currentUser.OrganizationId,
+                        AssetId = item.AssetId,
+                        Category = item.Category,
+                        Prompt = item.Prompt,
+                        Response = InspectionItemResponse.Pending,
+                        SortOrder = item.SortOrder
+                    });
+                }
+
+                _db.Inspections.Add(spawnedNext);
+                await CodeAndConcurrencyHelper.SaveWithUniqueCodeRetryAsync(
+                    _db,
+                    ct => CodeAndConcurrencyHelper.NextInspectionNumberAsync(_db, _currentUser.OrganizationId, nextDate.Year, ct),
+                    nextNum => spawnedNext.InspectionNumber = nextNum,
+                    cancellationToken);
+
+                inspection.SpawnedNextInspectionId = spawnedNext.Id;
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
         }
 
-        await _db.SaveChangesAsync(cancellationToken);
+        if (_db.Database.IsRelational())
+        {
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+                await CommitApprovalAsync();
+                await tx.CommitAsync(cancellationToken);
+            });
+        }
+        else
+        {
+            await CommitApprovalAsync();
+        }
         await _audit.LogAsync("Inspection.Approved", nameof(Inspection), id.ToString(),
             facilityId: inspection.FacilityId, previousValue: new { status = prev },
             newValue: new { status = inspection.Status, reviewNotes = inspection.ReviewNotes, spawnedNextInspectionId = spawnedNext?.Id },

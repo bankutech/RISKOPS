@@ -20,6 +20,8 @@ export function AuditLogsPage() {
   const [toDate, setToDate] = useState('');
   const [selected, setSelected] = useState<AuditLogDto | null>(null);
 
+  const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['audit-logs', page, debouncedSearch, entityType, debouncedActionType, fromDate, toDate],
     queryFn: ({ signal }) =>
@@ -35,6 +37,7 @@ export function AuditLogsPage() {
         })}`,
         { signal },
       ),
+    enabled: !invalidDateRange,
   });
 
   const pretty = (raw?: string | null) => {
@@ -90,11 +93,18 @@ export function AuditLogsPage() {
           </div>
         </div>
 
-        {isLoading && <LoadingState />}
-        {error && <div className="panel-body"><ErrorBanner error={error} onRetry={() => void refetch()} /></div>}
-        {data && data.items.length === 0 && <EmptyState title="No audit events matched" />}
+        {invalidDateRange && (
+          <div className="panel-body">
+            <div className="alert alert-warn" role="status">
+              From date must be on or before To date.
+            </div>
+          </div>
+        )}
+        {!invalidDateRange && isLoading && <LoadingState />}
+        {!invalidDateRange && error && <div className="panel-body"><ErrorBanner error={error} onRetry={() => void refetch()} /></div>}
+        {!invalidDateRange && data && data.items.length === 0 && <EmptyState title="No audit events matched" />}
 
-        {data && data.items.length > 0 && (
+        {!invalidDateRange && data && data.items.length > 0 && (
           <>
             <div className="table-wrapper" tabIndex={0} role="region" aria-label="Audit logs table">
               <table className="data-table">

@@ -2,7 +2,6 @@ using RiskOps.Domain.Enums;
 
 namespace RiskOps.Application.DTOs;
 
-// Auth
 public sealed record LoginRequest(string Email, string Password);
 
 public sealed record AuthUserDto(
@@ -20,7 +19,6 @@ public sealed record AuthResponse(string AccessToken, DateTime ExpiresAtUtc, Aut
 
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 
-// Organization & Admin
 public sealed record OrganizationDto(
     Guid Id,
     string Code,
@@ -93,7 +91,6 @@ public sealed record UpdateRiskScoringConfigRequest(
     int CriticalSlaDays,
     string? Notes);
 
-// Facilities
 public sealed record FacilityManagerSummaryDto(Guid UserId, string FullName, string Email, DateTime AssignedAt);
 
 public sealed record FacilityDto(
@@ -163,7 +160,6 @@ public sealed record FacilityOverviewDto(
     IReadOnlyList<RiskLevelCountDto> FindingsByLevel,
     IReadOnlyList<AuditLogDto> RecentActivity);
 
-// Assets
 public sealed record AssetDto(
     Guid Id,
     Guid FacilityId,

@@ -179,6 +179,7 @@ public sealed class AdminController : ControllerBase
         Guid id,
         [FromBody] UpdateUserRequest request,
         [FromServices] IValidator<UpdateUserRequest> validator,
+        [FromServices] IUserSessionValidator sessionValidator,
         CancellationToken cancellationToken)
     {
         await validator.ValidateAndThrowAsync(request, cancellationToken);
@@ -204,6 +205,7 @@ public sealed class AdminController : ControllerBase
             throw new ValidationDomainException("Could not update user.");
 
         var desiredRoles = request.Roles.Distinct().ToList();
+        var rolesChanged = !oldRoles.ToHashSet(StringComparer.Ordinal).SetEquals(desiredRoles);
         await _userManager.RemoveFromRolesAsync(user, oldRoles.Except(desiredRoles));
         await _userManager.AddToRolesAsync(user, desiredRoles.Except(oldRoles));
 
@@ -221,9 +223,14 @@ public sealed class AdminController : ControllerBase
             });
         }
 
-        if (!user.IsActive)
+        if (!user.IsActive || rolesChanged)
         {
             await _userManager.UpdateSecurityStampAsync(user);
+            sessionValidator.InvalidateUser(user.Id);
+        }
+
+        if (!user.IsActive)
+        {
             var tokens = await _db.RefreshTokens.Where(t => t.UserId == user.Id && t.RevokedAt == null).ToListAsync(cancellationToken);
             foreach (var t in tokens)
             {

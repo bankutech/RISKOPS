@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -34,11 +34,11 @@ export function OverviewPage() {
   const [facilityId, setFacilityId] = useState('');
   const [dateRange, setDateRange] = useState<'all' | '30d' | '90d' | '180d'>('all');
 
-  const fromUtc = (() => {
+  const fromUtc = useMemo(() => {
     if (dateRange === 'all') return undefined;
     const days = dateRange === '30d' ? 30 : dateRange === '90d' ? 90 : 180;
     return new Date(Date.now() - days * 86400000).toISOString();
-  })();
+  }, [dateRange]);
 
   const { data: facilities } = useQuery({
     queryKey: ['facility-options'],

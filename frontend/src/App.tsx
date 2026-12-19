@@ -9,7 +9,6 @@ import { LoadingState } from './components/UiPrimitives';
 import type { RoleName } from './types/api';
 import { LoginPage } from './pages/LoginPage';
 
-// Route-level code splitting keeps Recharts (~407 kB) and secondary pages off the initial bundle.
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const FacilitiesPage = lazy(() => import('./pages/FacilitiesPage').then((m) => ({ default: m.FacilitiesPage })));
 const FacilityDetailPage = lazy(() => import('./pages/FacilityDetailPage').then((m) => ({ default: m.FacilityDetailPage })));
@@ -36,6 +35,9 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+queryClient.setQueryDefaults(['facility-options'], { staleTime: 5 * 60_000 });
+queryClient.setQueryDefaults(['reports-catalog'], { staleTime: 10 * 60_000 });
 
 function ProtectedRoute({ children, roles }: { children: ReactNode; roles?: RoleName[] }) {
   const { user, isLoading, hasRole } = useAuth();

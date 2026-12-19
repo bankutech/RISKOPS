@@ -85,6 +85,7 @@ export function RiskDetailPage() {
       void qc.invalidateQueries({ queryKey: ['risk-detail', id] });
       void qc.invalidateQueries({ queryKey: ['risks'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
     },
     onError: (err) => notify(err instanceof Error ? err.message : 'Reassessment failed.', 'error'),
   });
@@ -110,6 +111,7 @@ export function RiskDetailPage() {
       void qc.invalidateQueries({ queryKey: ['facility-actions-prereq'] });
       void qc.invalidateQueries({ queryKey: ['actions'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
       navigate(`/actions/${created.id}`);
     },
     onError: (err) => notify(err instanceof Error ? err.message : 'Failed to create corrective action.', 'error'),
@@ -134,6 +136,8 @@ export function RiskDetailPage() {
       setEditError(null);
       void qc.invalidateQueries({ queryKey: ['risk-detail', id] });
       void qc.invalidateQueries({ queryKey: ['risks'] });
+      void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      void qc.invalidateQueries({ queryKey: ['analytics-intelligence'] });
     },
     onError: (err) => setEditError(err instanceof Error ? err.message : 'Failed to update finding.'),
   });

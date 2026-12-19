@@ -27,11 +27,22 @@ export function ReportsPage() {
   });
 
   const { data: inspections } = useQuery({
-    queryKey: ['inspections-for-reports'],
-    queryFn: () => apiRequest<PagedResult<InspectionSummaryDto>>('/api/v1/inspections?pageSize=50'),
+    queryKey: ['inspections-for-reports', facilityId],
+    queryFn: () => apiRequest<PagedResult<InspectionSummaryDto>>(
+      `/api/v1/inspections${buildQuery({ pageSize: 50, facilityId: facilityId || undefined })}`,
+    ),
   });
 
+  const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
+  const effectiveInspectionId = inspectionId || inspections?.items[0]?.id || '';
+
   const generate = async (reportKey: string) => {
+    const usesDateRange = ['facility-risk', 'executive-summary', 'corrective-actions', 'overdue-actions', 'asset-maintenance'].includes(reportKey);
+    if (usesDateRange && invalidDateRange) {
+      notify('From Date must be earlier than or equal to To Date.', 'error');
+      return;
+    }
+
     setDownloadingKey(reportKey);
     const fromUtc = fromDate ? new Date(fromDate).toISOString() : undefined;
     const toUtc = toDate ? new Date(toDate + 'T23:59:59Z').toISOString() : undefined;
@@ -73,12 +84,11 @@ export function ReportsPage() {
           `riskops-historical-comparison-${windowDays}d.csv`,
         );
       } else if (reportKey === 'inspection') {
-        const target = inspectionId || inspections?.items[0]?.id;
-        if (!target) {
-          notify('No inspections available to generate a report.', 'error');
+        if (!effectiveInspectionId) {
+          notify('No inspections available in current facility scope.', 'error');
           return;
         }
-        await downloadAuthorizedFile(`/api/v1/reports/inspections/${target}`, 'riskops-inspection-report.pdf');
+        await downloadAuthorizedFile(`/api/v1/reports/inspections/${effectiveInspectionId}`, 'riskops-inspection-report.pdf');
       }
       notify('Report generated and downloaded.', 'success');
     } catch (err) {
@@ -103,7 +113,14 @@ export function ReportsPage() {
           <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
             <div className="field">
               <label htmlFor="rep-fac">Facility Scope</label>
-              <select id="rep-fac" value={facilityId} onChange={(e) => setFacilityId(e.target.value)}>
+              <select
+                id="rep-fac"
+                value={facilityId}
+                onChange={(e) => {
+                  setFacilityId(e.target.value);
+                  setInspectionId('');
+                }}
+              >
                 <option value="">All Authorized Facilities</option>
                 {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
               </select>
@@ -118,10 +135,21 @@ export function ReportsPage() {
             </div>
             <div className="field">
               <label htmlFor="rep-ins">Inspection (for single-site report)</label>
-              <select id="rep-ins" value={inspectionId || inspections?.items[0]?.id || ''} onChange={(e) => setInspectionId(e.target.value)}>
-                {inspections?.items.map((i) => (
-                  <option key={i.id} value={i.id}>{i.inspectionNumber} — {i.title} ({formatDate(i.scheduledDate)})</option>
-                ))}
+              <select
+                id="rep-ins"
+                value={effectiveInspectionId}
+                disabled={!inspections || inspections.items.length === 0}
+                onChange={(e) => setInspectionId(e.target.value)}
+              >
+                {(!inspections || inspections.items.length === 0) ? (
+                  <option value="">No inspections available in current scope</option>
+                ) : (
+                  inspections.items.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.facilityCode} · {i.inspectionNumber} — {i.title} ({formatDate(i.scheduledDate)})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
             <div className="field">
@@ -135,6 +163,11 @@ export function ReportsPage() {
               </select>
             </div>
           </div>
+          {invalidDateRange && (
+            <div className="alert alert-warn" role="status" style={{ marginTop: 12 }}>
+              From Date must be on or before To Date before downloading date-filtered reports.
+            </div>
+          )}
         </div>
       </div>
 
@@ -157,7 +190,11 @@ export function ReportsPage() {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={downloadingKey === item.reportKey}
+                  disabled={
+                    downloadingKey === item.reportKey ||
+                    (item.reportKey === 'inspection' && !effectiveInspectionId) ||
+                    (['facility-risk', 'executive-summary', 'corrective-actions', 'overdue-actions', 'asset-maintenance'].includes(item.reportKey) && invalidDateRange)
+                  }
                   onClick={() => void generate(item.reportKey)}
                 >
                   <Download size={13} aria-hidden="true" />

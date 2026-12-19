@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using RiskOps.Application.Abstractions;
 using RiskOps.Application.DTOs;
 
@@ -48,10 +49,18 @@ public sealed class ReportsController : ControllerBase
     }
 
     [HttpGet("inspections/{inspectionId:guid}")]
-    public async Task<IActionResult> InspectionReport(Guid inspectionId, CancellationToken cancellationToken)
+    public async Task<IActionResult> InspectionReport(
+        Guid inspectionId,
+        [FromServices] IRiskOpsDbContext db,
+        CancellationToken cancellationToken)
     {
         var pdf = await _reports.GenerateInspectionReportPdfAsync(inspectionId, cancellationToken);
+        var facilityId = await db.Inspections.AsNoTracking()
+            .Where(i => i.Id == inspectionId)
+            .Select(i => (Guid?)i.FacilityId)
+            .FirstOrDefaultAsync(cancellationToken);
         await _audit.LogAsync("Report.Generated", "Report", $"inspection:{inspectionId}",
+            facilityId: facilityId,
             metadata: new { bytes = pdf.Length }, cancellationToken: cancellationToken);
         return File(pdf, "application/pdf", $"riskops-inspection-{DateTime.UtcNow:yyyyMMdd}.pdf");
     }

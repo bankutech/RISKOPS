@@ -59,7 +59,9 @@ public static class DependencyInjection
         .AddEntityFrameworkStores<RiskOpsDbContext>()
         .AddDefaultTokenProviders();
 
+        services.AddMemoryCache();
         services.AddScoped<ITokenService, TokenService>();
+        services.AddScoped<IUserSessionValidator, UserSessionValidator>();
         services.AddScoped<IUserDirectoryService, UserDirectoryService>();
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<INotificationService, NotificationService>();

@@ -55,7 +55,8 @@ public sealed record UserSummaryInfo(
     string FullName,
     string? JobTitle,
     bool IsActive,
-    IReadOnlyList<string> Roles);
+    IReadOnlyList<string> Roles,
+    string? SecurityStamp = null);
 
 public interface IUserDirectoryService
 {
@@ -87,6 +88,12 @@ public interface ITokenService
     string GenerateAccessToken(UserSummaryInfo user);
     (string RawToken, string TokenHash, DateTime ExpiresAt) GenerateRefreshToken();
     string HashRefreshToken(string rawToken);
+}
+
+public interface IUserSessionValidator
+{
+    Task<bool> IsSessionValidAsync(Guid userId, string? tokenSecurityStamp, CancellationToken cancellationToken = default);
+    void InvalidateUser(Guid userId);
 }
 
 public sealed record StoredFileResult(

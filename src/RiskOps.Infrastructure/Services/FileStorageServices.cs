@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using Azure.Identity;
 using Azure.Storage.Blobs;
@@ -83,6 +84,8 @@ public sealed class LocalFileStorageService : IFileStorageService
 public sealed class AzureBlobStorageService : IFileStorageService
 {
     private readonly BlobContainerClient _container;
+    private readonly SemaphoreSlim _initLock = new(1, 1);
+    private volatile bool _containerEnsured;
 
     public StorageProviderType ProviderType => StorageProviderType.AzureBlob;
 
@@ -111,15 +114,44 @@ public sealed class AzureBlobStorageService : IFileStorageService
         string contentType,
         CancellationToken cancellationToken = default)
     {
-        await _container.CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: cancellationToken);
+        if (!_containerEnsured)
+        {
+            await _initLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (!_containerEnsured)
+                {
+                    await _container.CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: cancellationToken);
+                    _containerEnsured = true;
+                }
+            }
+            finally
+            {
+                _initLock.Release();
+            }
+        }
 
         var key = $"{DateTime.UtcNow:yyyy/MM}/{Guid.NewGuid():N}{extension.ToLowerInvariant()}";
         var blob = _container.GetBlobClient(key);
 
         using var buffer = new MemoryStream();
-        await content.CopyToAsync(buffer, cancellationToken);
-        buffer.Position = 0;
-        var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(buffer, cancellationToken));
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var chunk = ArrayPool<byte>.Shared.Rent(81920);
+        try
+        {
+            int read;
+            while ((read = await content.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken)) > 0)
+            {
+                hasher.AppendData(chunk, 0, read);
+                buffer.Write(chunk, 0, read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
+
+        var hash = Convert.ToHexStringLower(hasher.GetHashAndReset());
         buffer.Position = 0;
 
         await blob.UploadAsync(buffer, new BlobUploadOptions

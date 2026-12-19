@@ -32,6 +32,12 @@ param staticWebAppSku string = 'Standard'
 @description('Enable Key Vault purge protection (recommended for production vaults; prevents permanent deletion during retention window).')
 param enableKeyVaultPurgeProtection bool = true
 
+@description('Allow Azure-internal services (0.0.0.0) through Azure SQL firewall. Set false in strict enterprise deployments using Private Endpoints.')
+param allowAzureServicesSqlFirewall bool = true
+
+@description('Optional extra HTTPS CORS origin (e.g., custom domain) appended as Cors__AllowedOrigins__1 when non-empty.')
+param additionalCorsOrigin string = ''
+
 var appServicePlanName = '${namePrefix}-asp'
 var apiAppName = '${namePrefix}-api'
 var sqlServerName = '${namePrefix}-sql'
@@ -121,7 +127,7 @@ resource sqlDb 'Microsoft.Sql/servers/databases@2023-08-01-preview' = {
   }
 }
 
-resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = {
+resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (allowAzureServicesSqlFirewall) {
   parent: sqlServer
   name: 'AllowAzureServices'
   properties: {
@@ -203,7 +209,7 @@ resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
       ftpsState: 'Disabled'
       minTlsVersion: '1.2'
       healthCheckPath: '/health/ready'
-      appSettings: [
+      appSettings: concat([
         { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
         { name: 'ReverseProxy__Enabled', value: 'true' }
         { name: 'OpenApi__Enabled', value: 'false' }
@@ -216,7 +222,9 @@ resource apiApp 'Microsoft.Web/sites@2023-12-01' = {
         { name: 'Cors__AllowedOrigins__0', value: 'https://${staticWebApp.properties.defaultHostname}' }
         { name: 'Database__AutoMigrateOnStartup', value: 'false' }
         { name: 'Seed__Enabled', value: 'false' }
-      ]
+      ], empty(additionalCorsOrigin) ? [] : [
+        { name: 'Cors__AllowedOrigins__1', value: additionalCorsOrigin }
+      ])
     }
   }
 }
@@ -238,6 +246,19 @@ resource blobContributorRole 'Microsoft.Authorization/roleAssignments@2022-04-01
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
     principalId: apiApp.identity.principalId
     principalType: 'ServicePrincipal'
+  }
+}
+
+resource apiAppDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: '${apiAppName}-diag'
+  scope: apiApp
+  properties: {
+    workspaceId: logAnalytics.id
+    logs: [
+      { category: 'AppServiceHTTPLogs', enabled: true }
+      { category: 'AppServiceConsoleLogs', enabled: true }
+      { category: 'AppServiceAppLogs', enabled: true }
+    ]
   }
 }
 
