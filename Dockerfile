@@ -17,7 +17,7 @@ WORKDIR /app
 
 # Install curl for container HEALTHCHECK plus fontconfig/freetype and DejaVu TrueType fonts required by QuestPDF/Skia on Linux.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl libfontconfig1 libfreetype6 fonts-dejavu-core \
+    && apt-get install -y --no-install-recommends curl fontconfig libfontconfig1 libfreetype6 fonts-dejavu-core \
     && fc-cache -f \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r riskops && useradd -r -g riskops -d /app -s /usr/sbin/nologin riskops \
