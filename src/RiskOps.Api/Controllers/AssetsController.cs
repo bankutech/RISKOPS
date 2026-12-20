@@ -199,6 +199,16 @@ public sealed class AssetsController : ControllerBase
         await validator.ValidateAndThrowAsync(request, cancellationToken);
         await _facilityAccess.EnsureFacilityAccessAsync(request.FacilityId, cancellationToken);
 
+        var idempotencyKey = CodeAndConcurrencyHelper.ValidateIdempotencyKey(
+            Request.Headers[CodeAndConcurrencyHelper.IdempotencyHeaderName].FirstOrDefault());
+        var cached = await CodeAndConcurrencyHelper.FindIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/assets", idempotencyKey, cancellationToken);
+        if (cached is not null)
+        {
+            Response.Headers["X-Idempotent-Replay"] = "true";
+            return new ContentResult { StatusCode = StatusCodes.Status201Created, Content = cached, ContentType = "application/json" };
+        }
+
         var facility = await _db.Facilities.AsNoTracking()
             .FirstOrDefaultAsync(f => f.Id == request.FacilityId, cancellationToken)
             ?? throw new NotFoundException("Facility", request.FacilityId);
@@ -234,7 +244,12 @@ public sealed class AssetsController : ControllerBase
             cancellationToken: cancellationToken);
 
         asset.Facility = facility;
-        return CreatedAtAction(nameof(GetAsset), new { id = asset.Id }, MapAssetDto(asset, 0));
+        var dto = MapAssetDto(asset, 0);
+        await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/assets", idempotencyKey,
+            StatusCodes.Status201Created, dto, cancellationToken);
+
+        return CreatedAtAction(nameof(GetAsset), new { id = asset.Id }, dto);
     }
 
     [HttpPut("{id:guid}")]

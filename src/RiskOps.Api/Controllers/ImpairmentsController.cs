@@ -115,6 +115,16 @@ public sealed class ImpairmentsController : ControllerBase
         await validator.ValidateAndThrowAsync(request, cancellationToken);
         await _facilityAccess.EnsureFacilityAccessAsync(request.FacilityId, cancellationToken);
 
+        var idempotencyKey = CodeAndConcurrencyHelper.ValidateIdempotencyKey(
+            Request.Headers[CodeAndConcurrencyHelper.IdempotencyHeaderName].FirstOrDefault());
+        var cached = await CodeAndConcurrencyHelper.FindIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/impairments", idempotencyKey, cancellationToken);
+        if (cached is not null)
+        {
+            Response.Headers["X-Idempotent-Replay"] = "true";
+            return new ContentResult { StatusCode = StatusCodes.Status201Created, Content = cached, ContentType = "application/json" };
+        }
+
         if (!await _db.Facilities.AnyAsync(f => f.Id == request.FacilityId, cancellationToken))
             throw new NotFoundException("Facility", request.FacilityId);
 
@@ -159,7 +169,12 @@ public sealed class ImpairmentsController : ControllerBase
         if (permit.Status == ImpairmentStatus.Active)
             await SendActivationAlertAsync(permit, cancellationToken);
 
-        return CreatedAtAction(nameof(GetImpairment), new { id = permit.Id }, await LoadDtoAsync(permit.Id, cancellationToken));
+        var dto = await LoadDtoAsync(permit.Id, cancellationToken);
+        await CodeAndConcurrencyHelper.StoreIdempotentResponseAsync(
+            _db, _currentUser.OrganizationId, _currentUser.UserId, "POST:/api/v1/impairments", idempotencyKey,
+            StatusCodes.Status201Created, dto, cancellationToken);
+
+        return CreatedAtAction(nameof(GetImpairment), new { id = permit.Id }, dto);
     }
 
     [HttpPost("{id:guid}/activate")]

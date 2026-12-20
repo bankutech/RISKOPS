@@ -115,6 +115,13 @@ export interface UserDto {
   createdAt: string;
 }
 
+export interface AssignableUserDto {
+  id: string;
+  fullName: string;
+  jobTitle?: string | null;
+  roles: RoleName[];
+}
+
 export interface RiskScoringConfigDto {
   id: string;
   version: number;

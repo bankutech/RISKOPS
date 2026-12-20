@@ -82,6 +82,12 @@ export function buildQuery(params: Record<string, unknown>): string {
 }
 
 async function parseError(res: Response): Promise<ApiError> {
+  if (res.status === 413) {
+    return new ApiError('Uploaded payload exceeds the maximum allowed size (10 MB per file).', 413, 'payload_too_large');
+  }
+  if (res.status === 504) {
+    return new ApiError('The server timed out processing this request. Try narrowing facility or date filters and retry.', 504, 'gateway_timeout');
+  }
   try {
     const body = await res.json();
     const detail = body.detail || body.title || `Request failed with status ${res.status}`;
@@ -130,6 +136,11 @@ export async function apiRequest<T>(
       signal,
       credentials: 'include',
     });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new ApiError('Request timed out after 30 seconds. Check connectivity or narrow filters and retry.', 504, 'client_timeout');
+    }
+    throw err;
   } finally {
     cleanup();
   }

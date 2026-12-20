@@ -122,14 +122,15 @@ public sealed class NotificationService : INotificationService
 
         if (activeIds.Count == 0) return 0;
 
-        var optedOut = await _db.NotificationPreferences
-            .IgnoreQueryFilters()
-            .AsNoTracking()
-            .Where(p => p.OrganizationId == organizationId && !p.AnnouncementsEnabled && activeIds.Contains(p.UserId))
-            .Select(p => p.UserId)
-            .ToListAsync(cancellationToken);
-
-        var recipients = activeIds.Except(optedOut).ToList();
+        var recipients = severity == NotificationSeverity.Critical
+            ? activeIds
+            : activeIds.Except(
+                await _db.NotificationPreferences
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(p => p.OrganizationId == organizationId && !p.AnnouncementsEnabled && activeIds.Contains(p.UserId))
+                    .Select(p => p.UserId)
+                    .ToListAsync(cancellationToken)).ToList();
         var safeLink = SanitizeLinkUrl(linkUrl);
         var cleanTitle = Truncate(title.Trim(), 160);
         var cleanMessage = Truncate(message.Trim(), 1000);

@@ -310,6 +310,7 @@ public sealed record CreateCorrectiveActionRequest(
     Guid? DependsOnActionId = null);
 
 public sealed record AssignActionRequest(Guid AssignedToUserId, string? Comment);
+public sealed record UpdateActionDependencyRequest(Guid? DependsOnActionId, string? RowVersion = null);
 public sealed record ProgressActionRequest(int ProgressPercent, string? Comment);
 public sealed record CompleteActionRequest(string CompletionNotes);
 public sealed record VerifyActionRequest(string? VerificationNotes);

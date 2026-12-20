@@ -461,7 +461,7 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
         if (overduePermits.Count > 0)
         {
             var permitIds = overduePermits.Select(p => p.Id.ToString()).ToList();
-            var alertWindowCutoff = now.AddHours(-24);
+            var alertWindowCutoff = now.AddHours(-8);
             var alertedPermitIds = (await db.AuditLogs
                 .IgnoreQueryFilters()
                 .AsNoTracking()

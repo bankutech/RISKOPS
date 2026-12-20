@@ -49,6 +49,12 @@ public sealed record UserDto(
     IReadOnlyList<Guid> AssignedFacilityIds,
     DateTime CreatedAt);
 
+public sealed record AssignableUserDto(
+    Guid Id,
+    string FullName,
+    string? JobTitle,
+    IReadOnlyList<string> Roles);
+
 public sealed record CreateUserRequest(
     string Email,
     string FullName,

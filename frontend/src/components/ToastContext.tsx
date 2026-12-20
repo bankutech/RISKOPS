@@ -37,8 +37,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const notify = useCallback((message: string, variant: Toast['variant'] = 'info') => {
     const id = nextIdRef.current++;
+    const duration = variant === 'error' ? 8000 : 4500;
     setToasts((prev) => [...prev.slice(-3), { id, message, variant }]);
-    const timer = window.setTimeout(() => dismiss(id), 4500);
+    const timer = window.setTimeout(() => dismiss(id), duration);
+    timersRef.current.set(id, timer);
+  }, [dismiss]);
+
+  const pauseTimer = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
+  }, []);
+
+  const resumeTimer = useCallback((id: number, variant: Toast['variant']) => {
+    if (timersRef.current.has(id)) return;
+    const duration = variant === 'error' ? 5000 : 3000;
+    const timer = window.setTimeout(() => dismiss(id), duration);
     timersRef.current.set(id, timer);
   }, [dismiss]);
 
@@ -47,7 +63,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toast-stack" role="status" aria-live="polite" aria-atomic="false">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.variant}`}>
+          <div
+            key={t.id}
+            className={`toast ${t.variant}`}
+            onMouseEnter={() => pauseTimer(t.id)}
+            onMouseLeave={() => resumeTimer(t.id, t.variant)}
+          >
             <span>{t.message}</span>
             <button
               type="button"

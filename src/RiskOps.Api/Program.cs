@@ -153,6 +153,26 @@ if (builder.Configuration.GetValue<bool>("ReverseProxy:Enabled"))
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        var retryAfterSeconds = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
+            ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+            : 60;
+        context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString();
+        context.HttpContext.Response.ContentType = "application/problem+json; charset=utf-8";
+
+        var corrId = context.HttpContext.Items[CorrelationIdMiddleware.HeaderName]?.ToString()
+                     ?? context.HttpContext.TraceIdentifier;
+        var problem = new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = StatusCodes.Status429TooManyRequests,
+            Title = "Too Many Requests",
+            Detail = $"Rate limit exceeded. Retry after {retryAfterSeconds} seconds."
+        };
+        problem.Extensions["code"] = "rate_limit_exceeded";
+        problem.Extensions["correlationId"] = corrId;
+        await context.HttpContext.Response.WriteAsJsonAsync(problem, cancellationToken);
+    };
     var authLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 20);
     var uploadLimit = builder.Configuration.GetValue("RateLimiting:UploadPermitPerMinute", 30);
 

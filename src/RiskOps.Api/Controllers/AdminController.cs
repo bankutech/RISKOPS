@@ -91,7 +91,7 @@ public sealed class AdminController : ControllerBase
     }
 
     [HttpGet("users")]
-    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer},{RoleNames.FacilityManager}")]
+    [Authorize(Roles = RoleNames.Administrator)]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> GetUsers(CancellationToken cancellationToken)
     {
         var users = await _userDirectory.ListOrganizationUsersAsync(_currentUser.OrganizationId, cancellationToken);
@@ -110,6 +110,19 @@ public sealed class AdminController : ControllerBase
             fmLinks.Where(fm => fm.UserId == u.Id).Select(fm => fm.FacilityId).ToList(),
             createdLookup.GetValueOrDefault(u.Id))).ToList();
 
+        return Ok(result);
+    }
+
+    [HttpGet("/api/v1/users/assignable")]
+    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer},{RoleNames.FacilityManager}")]
+    public async Task<ActionResult<IReadOnlyList<AssignableUserDto>>> GetAssignableUsers(CancellationToken cancellationToken)
+    {
+        var users = await _userDirectory.ListOrganizationUsersAsync(_currentUser.OrganizationId, cancellationToken);
+        var result = users
+            .Where(u => u.IsActive)
+            .OrderBy(u => u.FullName)
+            .Select(u => new AssignableUserDto(u.Id, u.FullName, u.JobTitle, u.Roles))
+            .ToList();
         return Ok(result);
     }
 

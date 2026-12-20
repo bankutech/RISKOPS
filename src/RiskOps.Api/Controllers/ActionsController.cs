@@ -593,6 +593,18 @@ public sealed class ActionsController : ControllerBase
         var prev = action.Status;
         CorrectiveActionWorkflow.EnsureTransition(prev, CorrectiveActionStatus.Cancelled);
 
+        var hasActiveDependents = await _db.CorrectiveActions.AsNoTracking()
+            .AnyAsync(a => a.DependsOnActionId == id &&
+                           a.Status != CorrectiveActionStatus.Completed &&
+                           a.Status != CorrectiveActionStatus.Cancelled,
+                cancellationToken);
+        if (hasActiveDependents)
+        {
+            throw new ConflictException(
+                "Cannot cancel this action while active corrective actions depend on it as a prerequisite. Clear or reassign dependent action prerequisites first.",
+                "dependent_actions_exist");
+        }
+
         var now = DateTime.UtcNow;
         action.Status = CorrectiveActionStatus.Cancelled;
         action.CancelledAt = now;
@@ -615,6 +627,63 @@ public sealed class ActionsController : ControllerBase
         await _audit.LogAsync("CorrectiveAction.Cancelled", nameof(CorrectiveAction), id.ToString(),
             facilityId: action.FacilityId, previousValue: new { status = prev },
             newValue: new { status = action.Status, reason = action.CancellationReason }, cancellationToken: cancellationToken);
+
+        return Ok(await LoadDetailAsync(id, cancellationToken));
+    }
+
+    [HttpPut("{id:guid}/dependency")]
+    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer},{RoleNames.FacilityManager}")]
+    public async Task<ActionResult<CorrectiveActionDetailDto>> UpdateDependency(
+        Guid id,
+        [FromBody] UpdateActionDependencyRequest request,
+        CancellationToken cancellationToken)
+    {
+        var action = await _db.CorrectiveActions.FirstOrDefaultAsync(a => a.Id == id, cancellationToken)
+            ?? throw new NotFoundException("CorrectiveAction", id);
+        await _facilityAccess.EnsureFacilityAccessAsync(action.FacilityId, cancellationToken);
+        CodeAndConcurrencyHelper.EnsureRowVersionMatches(action.RowVersion, request.RowVersion);
+
+        if (action.Status is CorrectiveActionStatus.Completed or CorrectiveActionStatus.Cancelled)
+            throw new ConflictException($"Cannot modify prerequisite dependency on a {action.Status} corrective action.");
+
+        var previousDepId = action.DependsOnActionId;
+        if (request.DependsOnActionId.HasValue)
+        {
+            if (request.DependsOnActionId.Value == id)
+                throw new ValidationDomainException("A corrective action cannot depend on itself.");
+
+            var prereq = await _db.CorrectiveActions.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == request.DependsOnActionId.Value, cancellationToken)
+                ?? throw new NotFoundException("Prerequisite CorrectiveAction", request.DependsOnActionId.Value);
+
+            if (prereq.FacilityId != action.FacilityId)
+                throw new ValidationDomainException("Prerequisite action must belong to the same facility.");
+            if (prereq.Status == CorrectiveActionStatus.Cancelled)
+                throw new ValidationDomainException("Cannot link a Cancelled corrective action as prerequisite.");
+            if (prereq.DependsOnActionId == id)
+                throw new ValidationDomainException("Circular prerequisite dependency is not permitted.");
+        }
+
+        action.DependsOnActionId = request.DependsOnActionId;
+        _db.ActionHistories.Add(new ActionHistory
+        {
+            OrganizationId = _currentUser.OrganizationId,
+            CorrectiveActionId = action.Id,
+            FromStatus = action.Status,
+            ToStatus = action.Status,
+            ChangedByUserId = _currentUser.UserId,
+            Comment = request.DependsOnActionId.HasValue
+                ? $"Prerequisite action updated to {request.DependsOnActionId.Value}."
+                : "Prerequisite action dependency cleared.",
+            ChangedAt = DateTime.UtcNow
+        });
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await _audit.LogAsync("CorrectiveAction.DependencyUpdated", nameof(CorrectiveAction), id.ToString(),
+            facilityId: action.FacilityId,
+            previousValue: new { dependsOnActionId = previousDepId },
+            newValue: new { dependsOnActionId = action.DependsOnActionId },
+            cancellationToken: cancellationToken);
 
         return Ok(await LoadDetailAsync(id, cancellationToken));
     }
