@@ -1248,4 +1248,55 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.Equal(facId, dash.FacilityComparison[0].FacilityId);
         Assert.NotEmpty(dash.CategoryBreakdown);
     }
+
+    [Fact]
+    public async Task BulkAssetCsvImport_SupportsDryRunValidation_AndPersistsValidRows()
+    {
+        var (engClient, _) = await LoginAsync("engineer@apexindustrial.demo");
+        using var _ = engClient;
+
+        var facs = await engClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=1", JsonOpts);
+        Assert.NotNull(facs);
+        var facCode = facs.Items[0].Code;
+        var tag1 = $"IMP-{Guid.NewGuid():N}"[..12];
+        var tag2 = $"IMP-{Guid.NewGuid():N}"[..12];
+
+        // 1. Dry-run with 1 valid row and 1 invalid row -> 200 OK, ImportedCount == 0, Errors.Count == 1
+        var mixedCsv = $"FacilityCode,AssetTag,Name,Category,Criticality,Status\n{facCode},{tag1},DryRun Pump,FireProtection,High,Operational\nUNKNOWN,{tag2},Bad Fac,FireProtection,High,Operational\n";
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(mixedCsv)), "file", "assets.csv");
+            var dryResp = await engClient.PostAsync("/api/v1/assets/import?dryRun=true", form);
+            Assert.Equal(HttpStatusCode.OK, dryResp.StatusCode);
+            var dryResult = await dryResp.Content.ReadFromJsonAsync<RiskOps.Api.Controllers.AssetsController.AssetImportResultDto>(JsonOpts);
+            Assert.NotNull(dryResult);
+            Assert.True(dryResult.DryRun);
+            Assert.Equal(2, dryResult.TotalRows);
+            Assert.Equal(1, dryResult.ValidCount);
+            Assert.Equal(0, dryResult.ImportedCount);
+            Assert.Single(dryResult.Errors);
+        }
+
+        // 2. Non-dry-run with invalid row -> 400 BadRequest, nothing persisted
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(mixedCsv)), "file", "assets.csv");
+            var badResp = await engClient.PostAsync("/api/v1/assets/import", form);
+            Assert.Equal(HttpStatusCode.BadRequest, badResp.StatusCode);
+        }
+
+        // 3. Valid non-dry-run import -> 200 OK, ImportedCount == 2
+        var validCsv = $"FacilityCode,AssetTag,Name,Category,Criticality,Status\n{facCode},{tag1},Imported Pump 1,FireProtection,High,Operational\n{facCode},{tag2},Imported Valve 2,FireProtection,Medium,Operational\n";
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(validCsv)), "file", "assets.csv");
+            var okResp = await engClient.PostAsync("/api/v1/assets/import", form);
+            Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+            var okResult = await okResp.Content.ReadFromJsonAsync<RiskOps.Api.Controllers.AssetsController.AssetImportResultDto>(JsonOpts);
+            Assert.NotNull(okResult);
+            Assert.False(okResult.DryRun);
+            Assert.Equal(2, okResult.ImportedCount);
+            Assert.Empty(okResult.Errors);
+        }
+    }
 }

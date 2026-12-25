@@ -239,9 +239,9 @@ Defined via EF Core 10 Code-First in `RiskOpsDbContext` with 5 migrations (`001_
 |---|---|
 | `dotnet build RiskOps.sln -c Release` | **0 warnings, 0 errors** (`5.40 s`) |
 | `RiskOps.Tests.Unit` (xUnit, Release) | **68 / 68 passed** (`2 s`, incl. `ImpairmentWorkflow`, escalation policy, prerequisite & recurrence rules) |
-| `RiskOps.Tests.Integration` (xUnit, Release, SQLite in-memory) | **30 / 30 passed** (`18 s`, incl. scoring impact preview, Red-Tag permit lifecycle/alerts/isolation, `SecurityStamp` rotation, case-insensitive audit filter) |
-| `frontend` `tsc -b && vite build` | **0 errors** (`5.45 s`, `266.46 kB` entry JS / `81.34 kB` gzip) |
-| `frontend` Vitest `v5.1.2` | **13 / 13 passed** (`5.25 s`, incl. `CommandPalette` `Ctrl+K` RBAC & `ScoringImpactPreview` card) |
+| `RiskOps.Tests.Integration` (xUnit, Release, SQLite in-memory) | **35 / 35 passed** (`19 s`, incl. scoring impact preview, Red-Tag permit lifecycle/alerts/isolation, `SecurityStamp` rotation, case-insensitive audit filter, bulk CSV asset import) |
+| `frontend` `tsc -b && vite build` | **0 errors** (`4.18 s`, `271.82 kB` entry JS / `82.94 kB` gzip) |
+| `frontend` Vitest `v5.1.2` | **18 / 18 passed** (`6.37 s`, incl. `CommandPalette` `Ctrl+K` RBAC, `RiskMatrix` roving focus, `ReportsPage` scoping) |
 | `frontend` Playwright E2E (headless Edge, 17 routes + 5-role + Red-Tag) | **4 / 4 passed** (`1.1 m`, URL filter reload, `Ctrl+K`, Preview Impact, Edit Template, a11y checks, Red-Tag permit lifecycle) |
 | Dependency audits (NuGet transitive + `npm audit`) | **0 NuGet CVEs (6 projects) · 0 npm vulnerabilities** |
 

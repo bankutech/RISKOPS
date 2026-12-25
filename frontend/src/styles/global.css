@@ -1296,6 +1296,55 @@ dialog.mobile-nav-dialog .sidebar {
   }
 }
 
+.checklist-cards-mobile {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .checklist-table-desktop {
+    display: none;
+  }
+  .checklist-cards-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 16px 16px;
+  }
+  .checklist-card {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .checklist-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .checklist-card-prompt {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    line-height: 1.4;
+  }
+  .checklist-card-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .checklist-card-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+}
+
 /* Clean Print Summary Layout */
 @media print {
   .sidebar,

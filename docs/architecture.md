@@ -50,7 +50,7 @@ sequenceDiagram
 |---|:---:|:---:|:---:|:---:|:---:|
 | Overview, Analytics, Reports | Org | Org | Assigned sites | Assigned actions | Org (RO) |
 | Facilities (create/edit/delete) | Org | Read | Read assigned | Read context | Read |
-| Assets (create/edit/delete) | Org | Create/Edit | Assigned sites | Maintenance log | Read |
+| Assets (create/edit/delete/CSV import) | Org | Create/Edit/Import | Assigned sites | Maintenance log | Read |
 | Inspections (create/edit/approve) | Org | Org | Read assigned | — | Read |
 | Risk Findings (create/edit/reassess) | Org | Org | Read assigned | Read context | Read |
 | Corrective Actions (create/assign/cancel) | Org | Org | Assigned sites | — | Read |

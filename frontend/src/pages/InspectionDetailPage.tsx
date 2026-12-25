@@ -256,7 +256,7 @@ export function InspectionDetailPage() {
             </button>
           )}
         </div>
-        <div className="table-wrapper">
+        <div className="table-wrapper checklist-table-desktop">
           <table className="data-table">
             <thead>
               <tr>
@@ -292,6 +292,29 @@ export function InspectionDetailPage() {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="checklist-cards-mobile">
+          {data.items.map((item, idx) => (
+            <ChecklistCard
+              key={item.id}
+              index={idx + 1}
+              item={item}
+              editable={editableItems}
+              canRaiseFinding={canEdit}
+              onSave={(response, notes) => updateItem.mutate({ item, response, notes })}
+              onRaiseFinding={() => {
+                setFindingItem(item);
+                setFindingForm({
+                  title: item.prompt.slice(0, 80),
+                  description: item.observationNotes || item.prompt,
+                  likelihood: 3,
+                  severity: 4,
+                  assessmentRationale: `Raised from inspection ${data.inspectionNumber} checklist item #${idx + 1}.`,
+                  recommendedAction: '',
+                });
+              }}
+            />
+          ))}
         </div>
       </div>
 
@@ -427,6 +450,79 @@ export function InspectionDetailPage() {
           </div>
         </form>
       </ModalDialog>
+    </div>
+  );
+}
+
+function ChecklistCard({
+  index,
+  item,
+  editable,
+  canRaiseFinding,
+  onSave,
+  onRaiseFinding,
+}: {
+  index: number;
+  item: InspectionItemDto;
+  editable: boolean;
+  canRaiseFinding: boolean;
+  onSave: (response: InspectionItemResponse, notes: string) => void;
+  onRaiseFinding: () => void;
+}) {
+  const [response, setResponse] = useState<InspectionItemResponse>(item.response);
+  const [notes, setNotes] = useState(item.observationNotes ?? '');
+  const dirty = response !== item.response || notes !== (item.observationNotes ?? '');
+
+  return (
+    <div className="checklist-card">
+      <div className="checklist-card-header">
+        <span className="mono">#{index}</span>
+        <span>{formatEnum(item.category)}</span>
+      </div>
+      <div className="checklist-card-prompt">{item.prompt}</div>
+      <div className="checklist-card-field">
+        <span className="kv-label">Response</span>
+        {editable ? (
+          <select
+            className="filter-select"
+            style={{ width: '100%' }}
+            value={response}
+            onChange={(e) => setResponse(e.target.value as InspectionItemResponse)}
+            aria-label={`Mobile response for item ${index}`}
+          >
+            {RESPONSES.map((r) => <option key={r} value={r}>{formatEnum(r)}</option>)}
+          </select>
+        ) : (
+          <span className={`badge ${item.response === 'Fail' ? 'badge-critical' : item.response === 'Pass' ? 'badge-low' : item.response === 'ObservationNeeded' ? 'badge-moderate' : 'badge-neutral'}`} style={{ alignSelf: 'flex-start' }}>
+            {formatEnum(item.response)}
+          </span>
+        )}
+      </div>
+      <div className="checklist-card-field">
+        <span className="kv-label">Observations</span>
+        {editable ? (
+          <input
+            type="text"
+            aria-label={`Mobile observation notes for item ${index}`}
+            value={notes}
+            placeholder="Add observation..."
+            onChange={(e) => setNotes(e.target.value)}
+            style={{ width: '100%', padding: '6px 8px', border: '1px solid var(--border-strong)', borderRadius: 4, fontSize: 12 }}
+          />
+        ) : (
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{item.observationNotes || '—'}</span>
+        )}
+      </div>
+      {canRaiseFinding && (
+        <div className="checklist-card-actions">
+          {editable && dirty && (
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => onSave(response, notes)}>Save</button>
+          )}
+          {(item.response === 'Fail' || item.response === 'ObservationNeeded') && (
+            <button type="button" className="btn btn-sm" onClick={onRaiseFinding}>Log Risk</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

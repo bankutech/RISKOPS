@@ -376,6 +376,211 @@ public sealed class AssetsController : ControllerBase
         return NoContent();
     }
 
+    [HttpPost("import")]
+    [Authorize(Roles = $"{RoleNames.Administrator},{RoleNames.RiskEngineer},{RoleNames.FacilityManager}")]
+    [RequestSizeLimit(5 * 1024 * 1024)]
+    public async Task<ActionResult<AssetImportResultDto>> ImportAssets(
+        [FromForm] IFormFile? file,
+        [FromQuery] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(new ProblemDetails { Title = "Invalid import file", Detail = "A non-empty CSV file is required." });
+
+        if (!file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new ProblemDetails { Title = "Invalid import file", Detail = "Only .csv files are supported for asset import." });
+
+        using var reader = new StreamReader(file.OpenReadStream());
+        var lines = new List<string>();
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+                lines.Add(line);
+        }
+
+        if (lines.Count < 2)
+            return BadRequest(new ProblemDetails { Title = "Invalid import file", Detail = "CSV file must include a header row and at least one data row." });
+
+        var headers = ParseCsvLine(lines[0]).Select(h => h.Trim().ToLowerInvariant()).ToList();
+        int Col(string name) => headers.IndexOf(name.ToLowerInvariant());
+
+        var facilityCodeIdx = Col("facilitycode");
+        var assetTagIdx = Col("assettag");
+        var nameIdx = Col("name");
+        var categoryIdx = Col("category");
+        var criticalityIdx = Col("criticality");
+        var statusIdx = Col("status");
+        var manufacturerIdx = Col("manufacturer");
+        var modelIdx = Col("model");
+        var serialIdx = Col("serialnumber");
+        var locationIdx = Col("locationwithinfacility");
+
+        if (facilityCodeIdx < 0 || assetTagIdx < 0 || nameIdx < 0 || categoryIdx < 0 || criticalityIdx < 0)
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Invalid import headers",
+                Detail = "CSV header must include FacilityCode, AssetTag, Name, Category, and Criticality columns."
+            });
+
+        var facilities = await _db.Facilities.AsNoTracking()
+            .ToDictionaryAsync(f => f.Code.ToUpperInvariant(), f => f, cancellationToken);
+
+        var existingTags = await _db.Assets.AsNoTracking()
+            .Select(a => new { a.FacilityId, Tag = a.AssetTag.ToUpper() })
+            .ToListAsync(cancellationToken);
+        var existingTagSet = existingTags.Select(x => (x.FacilityId, x.Tag)).ToHashSet();
+        var seenInCsv = new HashSet<(Guid, string)>();
+
+        var errors = new List<AssetImportErrorDto>();
+        var toInsert = new List<Asset>();
+
+        for (var i = 1; i < lines.Count; i++)
+        {
+            var rowNumber = i + 1;
+            var cols = ParseCsvLine(lines[i]);
+            string GetCol(int idx) => idx >= 0 && idx < cols.Count ? cols[idx].Trim() : string.Empty;
+
+            var facilityCode = GetCol(facilityCodeIdx).ToUpperInvariant();
+            var assetTag = GetCol(assetTagIdx);
+            var name = GetCol(nameIdx);
+            var categoryRaw = GetCol(categoryIdx);
+            var criticalityRaw = GetCol(criticalityIdx);
+            var statusRaw = GetCol(statusIdx);
+
+            if (string.IsNullOrWhiteSpace(facilityCode) || !facilities.TryGetValue(facilityCode, out var facility))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Unknown FacilityCode '{facilityCode}'."));
+                continue;
+            }
+
+            try
+            {
+                await _facilityAccess.EnsureFacilityAccessAsync(facility.Id, cancellationToken);
+            }
+            catch (ForbiddenException)
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Access denied for facility '{facilityCode}'."));
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(assetTag))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, "AssetTag is required."));
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, "Name is required."));
+                continue;
+            }
+
+            if (!Enum.TryParse<AssetCategory>(categoryRaw, ignoreCase: true, out var category) || !Enum.IsDefined(category))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Invalid Category '{categoryRaw}'."));
+                continue;
+            }
+
+            if (!Enum.TryParse<AssetCriticality>(criticalityRaw, ignoreCase: true, out var criticality) || !Enum.IsDefined(criticality))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Invalid Criticality '{criticalityRaw}'."));
+                continue;
+            }
+
+            var status = AssetStatus.Operational;
+            if (!string.IsNullOrWhiteSpace(statusRaw) && (!Enum.TryParse(statusRaw, ignoreCase: true, out status) || !Enum.IsDefined(status)))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Invalid Status '{statusRaw}'."));
+                continue;
+            }
+
+            var key = (facility.Id, assetTag.ToUpperInvariant());
+            if (existingTagSet.Contains(key) || !seenInCsv.Add(key))
+            {
+                errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Duplicate AssetTag '{assetTag}' in facility '{facilityCode}'."));
+                continue;
+            }
+
+            toInsert.Add(new Asset
+            {
+                FacilityId = facility.Id,
+                AssetTag = assetTag,
+                Name = name,
+                Category = category,
+                Criticality = criticality,
+                Status = status,
+                Manufacturer = string.IsNullOrWhiteSpace(GetCol(manufacturerIdx)) ? null : GetCol(manufacturerIdx),
+                Model = string.IsNullOrWhiteSpace(GetCol(modelIdx)) ? null : GetCol(modelIdx),
+                SerialNumber = string.IsNullOrWhiteSpace(GetCol(serialIdx)) ? null : GetCol(serialIdx),
+                LocationWithinFacility = string.IsNullOrWhiteSpace(GetCol(locationIdx)) ? null : GetCol(locationIdx)
+            });
+        }
+
+        var totalRows = lines.Count - 1;
+        if (dryRun)
+        {
+            return Ok(new AssetImportResultDto(true, totalRows, toInsert.Count, 0, errors));
+        }
+
+        if (errors.Count > 0)
+        {
+            return BadRequest(new AssetImportResultDto(false, totalRows, toInsert.Count, 0, errors));
+        }
+
+        _db.Assets.AddRange(toInsert);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await _audit.LogAsync("Asset.BulkImported", nameof(Asset), "bulk",
+            newValue: new { ImportedCount = toInsert.Count }, cancellationToken: cancellationToken);
+
+        return Ok(new AssetImportResultDto(false, totalRows, toInsert.Count, toInsert.Count, errors));
+    }
+
+    private static List<string> ParseCsvLine(string line)
+    {
+        var result = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inQuotes = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (inQuotes)
+            {
+                if (c == '"' && i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    current.Append('"');
+                    i++;
+                }
+                else if (c == '"')
+                {
+                    inQuotes = false;
+                }
+                else
+                {
+                    current.Append(c);
+                }
+            }
+            else if (c == '"')
+            {
+                inQuotes = true;
+            }
+            else if (c == ',')
+            {
+                result.Add(current.ToString());
+                current.Clear();
+            }
+            else
+            {
+                current.Append(c);
+            }
+        }
+        result.Add(current.ToString());
+        return result;
+    }
+
+    public sealed record AssetImportErrorDto(int RowNumber, string AssetTag, string Error);
+    public sealed record AssetImportResultDto(bool DryRun, int TotalRows, int ValidCount, int ImportedCount, IReadOnlyList<AssetImportErrorDto> Errors);
+
     private static AssetDto MapAssetDto(Asset a, int openFindingsCount) => new(
         a.Id, a.FacilityId, a.Facility.Code, a.Facility.Name,
         a.AssetTag, a.Name, a.Category, a.Status, a.Criticality,

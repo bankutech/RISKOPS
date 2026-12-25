@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Copy, Search } from 'lucide-react';
 import { apiRequest, buildQuery } from '../api/client';
@@ -10,7 +11,17 @@ import { useDebouncedValue } from '../utils/hooks';
 
 export function AuditLogsPage() {
   const { notify } = useToast();
-  const [page, setPage] = useState(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const pageSize = Math.min(100, Math.max(10, Number(searchParams.get('pageSize')) || 20));
+  const setPage = (nextPage: number) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextPage <= 1) next.delete('page');
+      else next.set('page', String(nextPage));
+      return next;
+    }, { replace: true });
+  };
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 250);
   const [entityType, setEntityType] = useState('');
@@ -23,12 +34,12 @@ export function AuditLogsPage() {
   const invalidDateRange = Boolean(fromDate && toDate && fromDate > toDate);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['audit-logs', page, debouncedSearch, entityType, debouncedActionType, fromDate, toDate],
+    queryKey: ['audit-logs', page, pageSize, debouncedSearch, entityType, debouncedActionType, fromDate, toDate],
     queryFn: ({ signal }) =>
       apiRequest<PagedResult<AuditLogDto>>(
         `/api/v1/audit-logs${buildQuery({
           page,
-          pageSize: 20,
+          pageSize,
           search: debouncedSearch,
           entityType,
           actionType: debouncedActionType,
