@@ -6,6 +6,7 @@ using RiskOps.Application.Abstractions;
 using RiskOps.Application.Common;
 using RiskOps.Application.DTOs;
 using RiskOps.Application.Services;
+using RiskOps.Domain.Enums;
 using RiskOps.Domain.Entities;
 using RiskOps.Infrastructure.Persistence;
 
