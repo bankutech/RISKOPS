@@ -593,4 +593,135 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     expect(screen.getByText('Unchanged: 9')).toBeInTheDocument();
     expect(screen.getByText('×3')).toBeInTheDocument();
   });
+
+  it('supports WAI-ARIA arrow-key roving focus in RiskMatrix (REV-069)', async () => {
+    const cells: MatrixCellDto[] = [
+      { likelihood: 3, severity: 3, score: 9, count: 2, level: 'Moderate' },
+      { likelihood: 4, severity: 3, score: 12, count: 1, level: 'High' },
+    ];
+    render(<RiskMatrix cells={cells} />);
+
+    const user = userEvent.setup();
+    const startBtn = screen.getByRole('button', { name: /Likelihood 3, Severity 3/ });
+    startBtn.focus();
+    expect(document.activeElement).toBe(startBtn);
+
+    await user.keyboard('{ArrowUp}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Likelihood 4, Severity 3/ }));
+
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Likelihood 4, Severity 4/ }));
+
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Likelihood 3, Severity 4/ }));
+
+    await user.keyboard('{ArrowLeft}');
+    expect(document.activeElement).toBe(startBtn);
+
+    await user.keyboard('{End}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Likelihood 3, Severity 5/ }));
+
+    await user.keyboard('{Home}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Likelihood 3, Severity 1/ }));
+  });
+
+  it('syncs AdministrationPage active tab with ?tab= URL parameter (REV-008)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-admin-tab',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-admin',
+            organizationId: 'o-1',
+            organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true,
+            email: 'admin@apexindustrial.demo',
+            fullName: 'Ananya Deshmukh',
+            roles: ['Administrator'],
+            assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/admin/escalation-policy')) {
+        return new Response(JSON.stringify({
+          tier1MaxDays: 7, tier2MaxDays: 14, reminderLeadDays: 3, notes: null, updatedAt: '2026-12-01T00:00:00Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/administration?tab=scoring']}>
+          <ToastProvider>
+            <AuthProvider>
+              <AdministrationPage />
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const scoringTab = await screen.findByRole('tab', { name: 'Scoring & Escalation' });
+    expect(scoringTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows View all N matching footer in CommandPalette when totalCount > 4 and links impairments with search (REV-009)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-cmd-all',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-cmd', organizationId: 'o-1', organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true, email: 'engineer@apexindustrial.demo',
+            fullName: 'Rohan Kulkarni', roles: ['RiskEngineer'], assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/notifications/unread-count')) {
+        return new Response(JSON.stringify({ unreadCount: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/risks?')) {
+        return new Response(JSON.stringify({
+          items: [{ id: 'r-1', findingCode: 'RSK-1', title: 'Pump Leak', currentLevel: 'High', currentScore: 12 }],
+          totalCount: 11,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/impairments?')) {
+        return new Response(JSON.stringify({
+          items: [{ id: 'imp-1', permitCode: 'IMP-2026-0099', systemAffected: 'Main Sprinkler', status: 'Active' }],
+          totalCount: 1,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ items: [], totalCount: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell><div>content</div></AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument());
+    await user.keyboard('{Control>}k{/Control}');
+
+    const search = screen.getByLabelText(/Search pages, facilities/);
+    await user.type(search, 'pump');
+
+    expect(await screen.findByRole('option', { name: /View all 11 matching findings/ })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /Main Sprinkler/ })).toBeInTheDocument();
+  });
 });

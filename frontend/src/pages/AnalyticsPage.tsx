@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiRequest, buildQuery } from '../api/client';
 import { ErrorBanner, LoadingState, RiskMatrix } from '../components/UiPrimitives';
@@ -22,6 +22,7 @@ export function AnalyticsPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['analytics-dashboard', facilityId, fromDate, toDate],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       apiRequest<DashboardDto>(
         `/api/v1/analytics/dashboard${buildQuery({
@@ -36,6 +37,7 @@ export function AnalyticsPage() {
 
   const { data: intel } = useQuery({
     queryKey: ['analytics-intelligence', facilityId, fromDate, toDate],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       apiRequest<RiskIntelligenceDto>(
         `/api/v1/analytics/intelligence${buildQuery({

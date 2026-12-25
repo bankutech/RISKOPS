@@ -115,15 +115,24 @@ export function CommandPalette() {
           for (const r of risks.value.items) {
             collected.push({ id: `r-${r.id}`, group: 'Risk Findings', label: r.title, meta: `${r.findingCode} · ${r.currentLevel} (${r.currentScore})`, to: `/risks/${r.id}` });
           }
+          if (risks.value.totalCount > 4) {
+            collected.push({ id: 'r-all', group: 'Risk Findings', label: `View all ${risks.value.totalCount} matching findings`, meta: 'Risk Register', to: `/risks?search=${encodeURIComponent(debounced)}` });
+          }
         }
         if (actions.status === 'fulfilled') {
           for (const act of actions.value.items) {
             collected.push({ id: `act-${act.id}`, group: 'Corrective Actions', label: act.title, meta: `${act.actionCode} · ${act.status}`, to: `/actions/${act.id}` });
           }
+          if (actions.value.totalCount > 4) {
+            collected.push({ id: 'act-all', group: 'Corrective Actions', label: `View all ${actions.value.totalCount} matching actions`, meta: 'Corrective Actions', to: `/actions?search=${encodeURIComponent(debounced)}` });
+          }
         }
         if (impairments.status === 'fulfilled') {
           for (const p of impairments.value.items) {
-            collected.push({ id: `imp-${p.id}`, group: 'Red-Tag Impairments', label: p.systemAffected, meta: `${p.permitCode} · ${p.status}`, to: '/impairments' });
+            collected.push({ id: `imp-${p.id}`, group: 'Red-Tag Impairments', label: p.systemAffected, meta: `${p.permitCode} · ${p.status}`, to: `/impairments?search=${encodeURIComponent(p.permitCode)}` });
+          }
+          if (impairments.value.totalCount > 4) {
+            collected.push({ id: 'imp-all', group: 'Red-Tag Impairments', label: `View all ${impairments.value.totalCount} matching impairments`, meta: 'Red-Tag Impairments', to: `/impairments?search=${encodeURIComponent(debounced)}` });
           }
         }
         setRemoteItems(collected);

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Bar,
@@ -47,6 +47,7 @@ export function OverviewPage() {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['dashboard', facilityId, dateRange],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       apiRequest<DashboardDto>(
         `/api/v1/analytics/dashboard${buildQuery({ facilityId: facilityId || undefined, fromUtc })}`,

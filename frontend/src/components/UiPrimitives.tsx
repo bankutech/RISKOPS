@@ -227,8 +227,25 @@ export function RiskMatrix({ cells, onCellClick }: RiskMatrixProps) {
                 <div key={`${l}-${s}`} className="matrix-gridcell" role="gridcell">
                   <button
                     type="button"
+                    data-matrix-coord={`${l}-${s}`}
                     className={`matrix-cell level-${level} ${count === 0 ? 'zero' : ''}`}
                     onClick={() => onCellClick?.(l, s)}
+                    onKeyDown={(e) => {
+                      let nextL = l;
+                      let nextS = s;
+                      if (e.key === 'ArrowUp') nextL = Math.min(5, l + 1);
+                      else if (e.key === 'ArrowDown') nextL = Math.max(1, l - 1);
+                      else if (e.key === 'ArrowLeft') nextS = Math.max(1, s - 1);
+                      else if (e.key === 'ArrowRight') nextS = Math.min(5, s + 1);
+                      else if (e.key === 'Home') nextS = 1;
+                      else if (e.key === 'End') nextS = 5;
+                      else return;
+                      e.preventDefault();
+                      e.currentTarget
+                        .closest('[role="grid"]')
+                        ?.querySelector<HTMLButtonElement>(`button[data-matrix-coord="${nextL}-${nextS}"]`)
+                        ?.focus();
+                    }}
                     title={`Likelihood ${l} × Severity ${s} = Score ${score} (${level}): ${count} open finding(s)`}
                     aria-label={`Likelihood ${l}, Severity ${s}, Score ${score}, ${level}, ${count} open findings`}
                   >

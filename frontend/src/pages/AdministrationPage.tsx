@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { apiRequest } from '../api/client';
@@ -23,10 +24,23 @@ const ALL_ROLES: RoleName[] = ['Administrator', 'RiskEngineer', 'FacilityManager
 const INSPECTION_TYPES: InspectionType[] = ['Scheduled', 'AdHoc', 'FollowUp', 'Impairment', 'NaturalHazardReadiness'];
 const RISK_CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
 
+type AdminTab = 'users' | 'scoring' | 'templates' | 'announcements' | 'org';
+const VALID_ADMIN_TABS: readonly AdminTab[] = ['users', 'scoring', 'templates', 'announcements', 'org'];
+
 export function AdministrationPage() {
   const { notify } = useToast();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'users' | 'scoring' | 'templates' | 'announcements' | 'org'>('users');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const tab: AdminTab = VALID_ADMIN_TABS.includes(rawTab as AdminTab) ? (rawTab as AdminTab) : 'users';
+  const setTab = (next: AdminTab) => {
+    setSearchParams((prev) => {
+      const updated = new URLSearchParams(prev);
+      if (next === 'users') updated.delete('tab');
+      else updated.set('tab', next);
+      return updated;
+    }, { replace: true });
+  };
 
   return (
     <div>
