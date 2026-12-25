@@ -13,6 +13,45 @@ import { formatDate, formatDateTime, formatEnum, inspectionBadgeClass, riskBadge
 const RESPONSES: InspectionItemResponse[] = ['Pending', 'Pass', 'Fail', 'ObservationNeeded', 'NotApplicable'];
 const CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
 
+interface QueuedChecklistUpdate {
+  itemId: string;
+  assetId: string | null;
+  category: RiskCategory;
+  prompt: string;
+  response: InspectionItemResponse;
+  observationNotes: string;
+  sortOrder: number;
+  queuedAt: string;
+}
+
+function offlineQueueKey(inspectionId: string): string {
+  return `riskops.offline.inspection.${inspectionId}`;
+}
+
+function readOfflineQueue(inspectionId?: string): QueuedChecklistUpdate[] {
+  if (!inspectionId) return [];
+  try {
+    const raw = localStorage.getItem(offlineQueueKey(inspectionId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOfflineQueue(inspectionId: string, queue: QueuedChecklistUpdate[]): void {
+  try {
+    if (queue.length === 0) {
+      localStorage.removeItem(offlineQueueKey(inspectionId));
+    } else {
+      localStorage.setItem(offlineQueueKey(inspectionId), JSON.stringify(queue));
+    }
+  } catch {
+    // Ignore storage quota or restricted-environment errors
+  }
+}
+
 export function InspectionDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { hasRole } = useAuth();
@@ -27,6 +66,12 @@ export function InspectionDetailPage() {
 
   const [newItem, setNewItem] = useState({ category: 'FireProtection' as RiskCategory, prompt: '', response: 'Pending' as InspectionItemResponse, observationNotes: '' });
   const [findingForm, setFindingForm] = useState({ title: '', description: '', likelihood: 3, severity: 4, assessmentRationale: '', recommendedAction: '' });
+  const [offlineQueue, setOfflineQueue] = useState<QueuedChecklistUpdate[]>(() => readOfflineQueue(id));
+  const [syncingQueue, setSyncingQueue] = useState(false);
+
+  useEffect(() => {
+    setOfflineQueue(readOfflineQueue(id));
+  }, [id]);
 
   const hasUnsavedWork = reviewModal !== null || itemModal || findingItem !== null;
   useEffect(() => {
@@ -65,20 +110,106 @@ export function InspectionDetailPage() {
     onError: (err) => notify(err instanceof Error ? err.message : 'Transition failed.', 'error'),
   });
 
+  const queueChecklistUpdate = (item: InspectionItemDto, response: InspectionItemResponse, notes: string) => {
+    if (!id) return;
+    const entry: QueuedChecklistUpdate = {
+      itemId: item.id,
+      assetId: item.assetId ?? null,
+      category: item.category,
+      prompt: item.prompt,
+      response,
+      observationNotes: notes,
+      sortOrder: item.sortOrder,
+      queuedAt: new Date().toISOString(),
+    };
+    setOfflineQueue((prev) => {
+      const next = [...prev.filter((q) => q.itemId !== item.id), entry];
+      writeOfflineQueue(id, next);
+      return next;
+    });
+    notify('Offline: checklist change queued locally.', 'info');
+  };
+
+  const flushOfflineQueue = async () => {
+    if (!id || syncingQueue) return;
+    const current = readOfflineQueue(id);
+    if (current.length === 0) return;
+
+    setSyncingQueue(true);
+    let syncedCount = 0;
+    const remaining = [...current];
+
+    try {
+      for (const entry of current) {
+        try {
+          await apiRequest(`/api/v1/inspections/${id}/items/${entry.itemId}`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              assetId: entry.assetId,
+              category: entry.category,
+              prompt: entry.prompt,
+              response: entry.response,
+              observationNotes: entry.observationNotes,
+              sortOrder: entry.sortOrder,
+            }),
+          });
+          syncedCount += 1;
+          remaining.shift();
+        } catch {
+          break;
+        }
+      }
+      writeOfflineQueue(id, remaining);
+      setOfflineQueue(remaining);
+      if (syncedCount > 0) {
+        notify(`Synced ${syncedCount} offline checklist update(s).`, 'success');
+        invalidate();
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    const onOnline = () => {
+      void flushOfflineQueue();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [id]);
+
   const updateItem = useMutation({
-    mutationFn: ({ item, response, notes }: { item: InspectionItemDto; response: InspectionItemResponse; notes: string }) =>
-      apiRequest(`/api/v1/inspections/${id}/items/${item.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          assetId: item.assetId ?? null,
-          category: item.category,
-          prompt: item.prompt,
-          response,
-          observationNotes: notes,
-          sortOrder: item.sortOrder,
-        }),
-      }),
-    onSuccess: () => {
+    mutationFn: async ({ item, response, notes }: { item: InspectionItemDto; response: InspectionItemResponse; notes: string }) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        queueChecklistUpdate(item, response, notes);
+        return { queued: true as const };
+      }
+      try {
+        await apiRequest(`/api/v1/inspections/${id}/items/${item.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            assetId: item.assetId ?? null,
+            category: item.category,
+            prompt: item.prompt,
+            response,
+            observationNotes: notes,
+            sortOrder: item.sortOrder,
+          }),
+        });
+        return { queued: false as const };
+      } catch (err) {
+        const isNetworkError =
+          err instanceof TypeError ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false);
+        if (isNetworkError) {
+          queueChecklistUpdate(item, response, notes);
+          return { queued: true as const };
+        }
+        throw err;
+      }
+    },
+    onSuccess: (result) => {
+      if (result.queued) return;
       notify('Checklist item saved', 'success');
       invalidate();
     },
@@ -256,6 +387,23 @@ export function InspectionDetailPage() {
             </button>
           )}
         </div>
+        {offlineQueue.length > 0 && (
+          <div
+            className="alert alert-warning"
+            role="status"
+            style={{ margin: '0 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+          >
+            <span>Offline queue ({offlineQueue.length} pending) — changes will sync automatically when back online.</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={syncingQueue || (typeof navigator !== 'undefined' && navigator.onLine === false)}
+              onClick={() => void flushOfflineQueue()}
+            >
+              {syncingQueue ? 'Syncing...' : 'Sync now'}
+            </button>
+          </div>
+        )}
         <div className="table-wrapper checklist-table-desktop">
           <table className="data-table">
             <thead>

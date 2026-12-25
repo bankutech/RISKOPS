@@ -10,6 +10,7 @@ import { Route, Routes } from 'react-router-dom';
 import { RiskDetailPage } from '../pages/RiskDetailPage';
 import { AdministrationPage } from '../pages/AdministrationPage';
 import { ReportsPage } from '../pages/ReportsPage';
+import { InspectionDetailPage } from '../pages/InspectionDetailPage';
 import { AuthProvider } from '../auth/AuthContext';
 import { ToastProvider } from '../components/ToastContext';
 import { LoginPage } from '../pages/LoginPage';
@@ -948,6 +949,7 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     await user.click(screen.getByRole('button', { name: 'Two-Factor Authentication' }));
 
     expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
+    expect(await screen.findByAltText('TOTP Authenticator QR Code')).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText('123456'), '654321');
     await user.click(screen.getByRole('button', { name: 'Enable 2FA' }));
 
@@ -957,5 +959,104 @@ describe('RiskOps UI Components & Auth Visibility', () => {
         expect.objectContaining({ method: 'POST' }),
       );
     });
+  });
+
+  it('queues checklist updates in localStorage when offline and auto-syncs on online event', async () => {
+    localStorage.removeItem('riskops.offline.inspection.ins-offline-1');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt-offline',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-eng', organizationId: 'o-1', organizationName: 'Apex Industrial',
+            isDemoOrganization: true, email: 'engineer@apexindustrial.demo',
+            fullName: 'Rohan Kulkarni', roles: ['RiskEngineer'], assignedFacilityIds: [],
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.endsWith('/api/v1/inspections/ins-offline-1')) {
+        return new Response(JSON.stringify({
+          id: 'ins-offline-1',
+          inspectionNumber: 'INS-2026-0099',
+          facilityId: 'fac-1',
+          facilityCode: 'FAC-0001',
+          facilityName: 'Pune Plant',
+          title: 'Offline Test Inspection',
+          type: 'Scheduled',
+          status: 'InProgress',
+          leadInspectorId: 'u-eng',
+          leadInspectorName: 'Rohan Kulkarni',
+          scheduledDate: '2026-12-01T00:00:00Z',
+          assets: [],
+          items: [
+            {
+              id: 'item-1',
+              assetId: null,
+              category: 'FireProtection',
+              prompt: 'Check sprinkler valve pressure',
+              response: 'Pending',
+              observationNotes: '',
+              sortOrder: 1,
+            },
+          ],
+          riskFindings: [],
+          attachments: [],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/inspections/ins-offline-1/items/item-1') && init?.method === 'PUT') {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/inspections/ins-offline-1']}>
+          <ToastProvider>
+            <AuthProvider>
+              <Routes>
+                <Route path="/inspections/:id" element={<InspectionDetailPage />} />
+              </Routes>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    expect((await screen.findAllByText('Check sprinkler valve pressure')).length).toBeGreaterThan(0);
+
+    const originalOnLine = navigator.onLine;
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      const selects = screen.getAllByRole('combobox');
+      await user.selectOptions(selects[0], 'Pass');
+      const saveButtons = screen.getAllByRole('button', { name: 'Save' });
+      await user.click(saveButtons[0]);
+
+      expect(await screen.findByText(/Offline queue \(1 pending\)/)).toBeInTheDocument();
+      const stored = JSON.parse(localStorage.getItem('riskops.offline.inspection.ins-offline-1') ?? '[]');
+      expect(stored).toHaveLength(1);
+      expect(stored[0].itemId).toBe('item-1');
+
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+      window.dispatchEvent(new Event('online'));
+
+      await waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledWith(
+          expect.stringContaining('/api/v1/inspections/ins-offline-1/items/item-1'),
+          expect.objectContaining({ method: 'PUT' }),
+        );
+      });
+      await waitFor(() => {
+        expect(screen.queryByText(/Offline queue \(1 pending\)/)).not.toBeInTheDocument();
+      });
+      expect(localStorage.getItem('riskops.offline.inspection.ins-offline-1')).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true });
+    }
   });
 });

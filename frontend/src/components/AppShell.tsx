@@ -20,6 +20,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import type { MfaSetupResponse, RoleName } from '../types/api';
@@ -62,6 +63,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [pwSaving, setPwSaving] = useState(false);
   const [mfaOpen, setMfaOpen] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
+  const [mfaQrDataUrl, setMfaQrDataUrl] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaDisablePassword, setMfaDisablePassword] = useState('');
   const [mfaError, setMfaError] = useState<string | null>(null);
@@ -82,6 +84,24 @@ export function AppShell({ children }: { children: ReactNode }) {
       // Ignore storage errors in restricted environments
     }
   }, [theme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!mfaSetup?.authenticatorUri) {
+      setMfaQrDataUrl(null);
+      return;
+    }
+    QRCode.toDataURL(mfaSetup.authenticatorUri, { width: 180, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setMfaQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setMfaQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mfaSetup?.authenticatorUri]);
 
   const visibleItems = NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles));
   const coreItems = visibleItems.filter((i) => i.section === 'core');
@@ -434,12 +454,25 @@ export function AppShell({ children }: { children: ReactNode }) {
               Add this account to your authenticator app (Google Authenticator, Authy, 1Password) using the secret key below, then enter the 6-digit code to verify.
             </p>
             {mfaSetup && (
-              <div className="field full">
-                <label>Authenticator Secret Key</label>
-                <code style={{ padding: '8px 10px', background: 'var(--surface-2)', borderRadius: 6, fontSize: 13, wordBreak: 'break-all' }}>
-                  {mfaSetup.sharedKey}
-                </code>
-              </div>
+              <>
+                {mfaQrDataUrl && (
+                  <div className="field full" style={{ alignItems: 'center', textAlign: 'center' }}>
+                    <img
+                      src={mfaQrDataUrl}
+                      alt="TOTP Authenticator QR Code"
+                      width={180}
+                      height={180}
+                      style={{ borderRadius: 8, background: '#ffffff', padding: 6, border: '1px solid var(--border)' }}
+                    />
+                  </div>
+                )}
+                <div className="field full">
+                  <label>Authenticator Secret Key</label>
+                  <code style={{ padding: '8px 10px', background: 'var(--surface-2)', borderRadius: 6, fontSize: 13, wordBreak: 'break-all' }}>
+                    {mfaSetup.sharedKey}
+                  </code>
+                </div>
+              </>
             )}
             <div className="field full">
               <label htmlFor="mfa-enable-code">6-Digit Verification Code *</label>
