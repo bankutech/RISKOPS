@@ -10,7 +10,9 @@ import type { AuthResponse, AuthUser, RoleName } from '../types/api';
 interface AuthContextValue {
   user: AuthUser | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<AuthUser>;
+  login: (email: string, password: string) => Promise<AuthResponse>;
+  verifyMfaLogin: (mfaToken: string, code: string) => Promise<AuthUser>;
+  refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
   hasRole: (...roles: RoleName[]) => boolean;
   isReadOnlyManagement: boolean;
@@ -51,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (email: string, password: string): Promise<AuthUser> => {
+  const login = useCallback(async (email: string, password: string): Promise<AuthResponse> => {
     const res = await apiRequest<AuthResponse>(
       '/api/v1/auth/login',
       {
@@ -60,9 +62,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       false,
     );
+    if (!res.requiresMfa && res.user) {
+      setAccessToken(res.accessToken);
+      setUser(res.user);
+    }
+    return res;
+  }, []);
+
+  const verifyMfaLogin = useCallback(async (mfaToken: string, code: string): Promise<AuthUser> => {
+    const res = await apiRequest<AuthResponse>(
+      '/api/v1/auth/mfa/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ mfaToken, code }),
+      },
+      false,
+    );
+    if (!res.user) throw new Error('MFA verification failed.');
     setAccessToken(res.accessToken);
     setUser(res.user);
     return res.user;
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    const me = await apiRequest<AuthUser>('/api/v1/auth/me');
+    setUser(me);
   }, []);
 
   const logout = useCallback(async () => {
@@ -90,8 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isLoading, login, logout, hasRole, isReadOnlyManagement }),
-    [user, isLoading, login, logout, hasRole, isReadOnlyManagement],
+    () => ({ user, isLoading, login, verifyMfaLogin, refreshUser, logout, hasRole, isReadOnlyManagement }),
+    [user, isLoading, login, verifyMfaLogin, refreshUser, logout, hasRole, isReadOnlyManagement],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -13,11 +13,29 @@ public sealed record AuthUserDto(
     string FullName,
     string? JobTitle,
     IReadOnlyList<string> Roles,
-    IReadOnlyList<Guid> AssignedFacilityIds);
+    IReadOnlyList<Guid> AssignedFacilityIds,
+    bool TwoFactorEnabled = false);
 
-public sealed record AuthResponse(string AccessToken, DateTime ExpiresAtUtc, AuthUserDto User);
+public sealed record AuthResponse(
+    string AccessToken,
+    DateTime ExpiresAtUtc,
+    AuthUserDto? User,
+    bool RequiresMfa = false,
+    string? MfaToken = null);
 
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+
+public sealed record MfaSetupResponse(string SharedKey, string AuthenticatorUri);
+
+public sealed record MfaVerifyCodeRequest(string Code);
+
+public sealed record MfaDisableRequest(string? Password, string? Code);
+
+public sealed record MfaLoginVerifyRequest(string MfaToken, string Code);
+
+public sealed record ForgotPasswordRequest(string Email);
+
+public sealed record ResetPasswordRequest(string Email, string Token, string NewPassword);
 
 public sealed record OrganizationDto(
     Guid Id,

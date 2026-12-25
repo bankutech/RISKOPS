@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
+import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 
 const DEMO_ACCOUNTS = [
@@ -13,16 +14,23 @@ const DEMO_ACCOUNTS = [
 ];
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, verifyMfaLogin } = useAuth();
   const navigate = useNavigate();
+  const [mode, setMode] = useState<'login' | 'mfa' | 'forgot' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
     if (!email.trim() || !password) {
       setError('Please enter both email address and password.');
       return;
@@ -30,10 +38,88 @@ export function LoginPage() {
 
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
+      const res = await login(email.trim(), password);
+      if (res?.requiresMfa && res.mfaToken) {
+        setMfaToken(res.mfaToken);
+        setMfaCode('');
+        setMode('mfa');
+        return;
+      }
       navigate('/', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed. Please verify your credentials.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMfaSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!mfaCode.trim()) {
+      setError('Please enter your 6-digit authenticator code.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await verifyMfaLogin(mfaToken, mfaCode.trim());
+      navigate('/', { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid authenticator code.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+    if (!email.trim()) {
+      setError('Please enter your work email address.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<{ message: string }>(
+        '/api/v1/auth/forgot-password',
+        { method: 'POST', body: JSON.stringify({ email: email.trim() }) },
+        false,
+      );
+      setInfoMessage(res.message);
+      setMode('reset');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process password reset request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+    if (!email.trim() || !resetToken.trim() || !newPassword) {
+      setError('Please enter email, reset token, and new password.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiRequest<void>(
+        '/api/v1/auth/reset-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim(), token: resetToken.trim(), newPassword }),
+        },
+        false,
+      );
+      setInfoMessage('Password has been reset. You can now sign in with your new password.');
+      setPassword('');
+      setResetToken('');
+      setNewPassword('');
+      setMode('login');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Password reset failed.');
     } finally {
       setSubmitting(false);
     }
@@ -70,45 +156,169 @@ export function LoginPage() {
 
       <div className="login-panel-wrap">
         <div className="login-card">
-          <h2 style={{ fontSize: 19, fontWeight: 600 }}>Sign in to RiskOps</h2>
+          <h2 style={{ fontSize: 19, fontWeight: 600 }}>
+            {mode === 'login' && 'Sign in to RiskOps'}
+            {mode === 'mfa' && 'Two-Factor Authentication'}
+            {mode === 'forgot' && 'Reset your password'}
+            {mode === 'reset' && 'Enter reset token'}
+          </h2>
           <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 20 }}>
-            Authenticate with your organization credentials to continue.
+            {mode === 'login' && 'Authenticate with your organization credentials to continue.'}
+            {mode === 'mfa' && 'Enter the 6-digit code from your authenticator app.'}
+            {mode === 'forgot' && 'Enter your work email to receive a password reset token.'}
+            {mode === 'reset' && 'Paste the reset token and choose a new password.'}
           </p>
 
+          {infoMessage && <div className="alert alert-success" role="status">{infoMessage}</div>}
           {error && <div className="alert alert-error" role="alert">{error}</div>}
 
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="field">
-              <label htmlFor="login-email">Work email</label>
-              <input
-                id="login-email"
-                name="email"
-                type="email"
-                autoComplete="username"
-                placeholder="name@organization.demo"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
+          {mode === 'login' && (
+            <form onSubmit={(e) => void handleSubmit(e)} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="field">
+                <label htmlFor="login-email">Work email</label>
+                <input
+                  id="login-email"
+                  name="email"
+                  type="email"
+                  autoComplete="username"
+                  placeholder="name@organization.demo"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
 
-            <div className="field">
-              <label htmlFor="login-password">Password</label>
-              <input
-                id="login-password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
+              <div className="field">
+                <label htmlFor="login-password">Password</label>
+                <input
+                  id="login-password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
 
-            <button type="submit" className="btn btn-primary" disabled={submitting} style={{ padding: '9px 14px', marginTop: 4 }}>
-              {submitting ? 'Signing in...' : 'Sign In'}
-            </button>
-          </form>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ fontSize: 12, padding: '2px 4px' }}
+                  onClick={() => { setError(null); setInfoMessage(null); setMode('forgot'); }}
+                >
+                  Forgot password?
+                </button>
+              </div>
+
+              <button type="submit" className="btn btn-primary" disabled={submitting} style={{ padding: '9px 14px', marginTop: 4 }}>
+                {submitting ? 'Signing in...' : 'Sign In'}
+              </button>
+            </form>
+          )}
+
+          {mode === 'mfa' && (
+            <form onSubmit={(e) => void handleMfaSubmit(e)} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="field">
+                <label htmlFor="mfa-code">Authenticator code</label>
+                <input
+                  id="mfa-code"
+                  name="mfaCode"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={submitting} style={{ padding: '9px 14px' }}>
+                {submitting ? 'Verifying...' : 'Verify Code'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => { setError(null); setMode('login'); }}
+              >
+                Back to sign in
+              </button>
+            </form>
+          )}
+
+          {mode === 'forgot' && (
+            <form onSubmit={(e) => void handleForgotSubmit(e)} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="field">
+                <label htmlFor="forgot-email">Work email</label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  autoComplete="username"
+                  placeholder="name@organization.demo"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={submitting} style={{ padding: '9px 14px' }}>
+                {submitting ? 'Sending...' : 'Send Reset Token'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => { setError(null); setInfoMessage(null); setMode('login'); }}
+              >
+                Back to sign in
+              </button>
+            </form>
+          )}
+
+          {mode === 'reset' && (
+            <form onSubmit={(e) => void handleResetSubmit(e)} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="field">
+                <label htmlFor="reset-email">Work email</label>
+                <input
+                  id="reset-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="reset-token">Reset token</label>
+                <input
+                  id="reset-token"
+                  type="text"
+                  value={resetToken}
+                  onChange={(e) => setResetToken(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="reset-password">New password</label>
+                <input
+                  id="reset-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={submitting} style={{ padding: '9px 14px' }}>
+                {submitting ? 'Resetting...' : 'Reset Password'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => { setError(null); setInfoMessage(null); setMode('login'); }}
+              >
+                Back to sign in
+              </button>
+            </form>
+          )}
 
           {import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true' && (
             <details style={{ marginTop: 22, fontSize: 12, color: 'var(--text-secondary)', borderTop: '1px solid var(--border)', paddingTop: 14 }}>

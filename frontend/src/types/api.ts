@@ -82,12 +82,20 @@ export interface AuthUser {
   jobTitle?: string | null;
   roles: RoleName[];
   assignedFacilityIds: string[];
+  twoFactorEnabled?: boolean;
 }
 
 export interface AuthResponse {
   accessToken: string;
   expiresAtUtc: string;
-  user: AuthUser;
+  user: AuthUser | null;
+  requiresMfa?: boolean;
+  mfaToken?: string | null;
+}
+
+export interface MfaSetupResponse {
+  sharedKey: string;
+  authenticatorUri: string;
 }
 
 export interface OrganizationDto {

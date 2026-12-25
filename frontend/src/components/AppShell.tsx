@@ -15,13 +15,14 @@ import {
   Moon,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Wrench,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import type { RoleName } from '../types/api';
+import type { MfaSetupResponse, RoleName } from '../types/api';
 import { roleDisplayName } from '../utils/format';
 import { CommandPalette } from './CommandPalette';
 import { NotificationCenter } from './NotificationCenter';
@@ -51,7 +52,7 @@ export const NAV_ITEMS: NavItem[] = [
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout, hasRole, refreshUser } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
   const mobileDialogRef = useRef<HTMLDialogElement>(null);
@@ -59,6 +60,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSaving, setPwSaving] = useState(false);
+  const [mfaOpen, setMfaOpen] = useState(false);
+  const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaDisablePassword, setMfaDisablePassword] = useState('');
+  const [mfaError, setMfaError] = useState<string | null>(null);
+  const [mfaSaving, setMfaSaving] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       return localStorage.getItem('riskops.theme') === 'dark' ? 'dark' : 'light';
@@ -186,6 +193,68 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
+  const openMfaModal = async () => {
+    setMfaError(null);
+    setMfaCode('');
+    setMfaDisablePassword('');
+    setMfaSetup(null);
+    setMfaOpen(true);
+    if (!user?.twoFactorEnabled) {
+      try {
+        const setup = await apiRequest<MfaSetupResponse>('/api/v1/auth/mfa/setup');
+        setMfaSetup(setup);
+      } catch (err) {
+        setMfaError(err instanceof Error ? err.message : 'Unable to load 2FA setup.');
+      }
+    }
+  };
+
+  const handleEnableMfa = async (e: FormEvent) => {
+    e.preventDefault();
+    setMfaError(null);
+    if (!mfaCode.trim()) {
+      setMfaError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    setMfaSaving(true);
+    try {
+      await apiRequest<void>('/api/v1/auth/mfa/enable', {
+        method: 'POST',
+        body: JSON.stringify({ code: mfaCode.trim() }),
+      });
+      await refreshUser();
+      setMfaOpen(false);
+      notify('Two-factor authentication enabled.', 'success');
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : 'Failed to enable 2FA.');
+    } finally {
+      setMfaSaving(false);
+    }
+  };
+
+  const handleDisableMfa = async (e: FormEvent) => {
+    e.preventDefault();
+    setMfaError(null);
+    if (!mfaDisablePassword) {
+      setMfaError('Enter your current password to disable 2FA.');
+      return;
+    }
+    setMfaSaving(true);
+    try {
+      await apiRequest<void>('/api/v1/auth/mfa/disable', {
+        method: 'POST',
+        body: JSON.stringify({ password: mfaDisablePassword }),
+      });
+      await refreshUser();
+      setMfaOpen(false);
+      notify('Two-factor authentication disabled.', 'success');
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : 'Failed to disable 2FA.');
+    } finally {
+      setMfaSaving(false);
+    }
+  };
+
   return (
     <div className="app-shell">
       <a href="#main-content" className="skip-link">Skip to main content</a>
@@ -246,6 +315,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 title="Change password"
               >
                 <KeyRound size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void openMfaModal()}
+                aria-label="Two-Factor Authentication"
+              >
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>{user?.twoFactorEnabled ? '2FA On' : '2FA'}</span>
               </button>
               <button
                 type="button"
@@ -312,6 +390,71 @@ export function AppShell({ children }: { children: ReactNode }) {
             Changing your password revokes all active refresh tokens and requires signing in again.
           </p>
         </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={mfaOpen}
+        onClose={() => setMfaOpen(false)}
+        title="Two-Factor Authentication (TOTP)"
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setMfaOpen(false)}>Close</button>
+            {user?.twoFactorEnabled ? (
+              <button type="submit" form="disable-mfa-form" className="btn btn-danger" disabled={mfaSaving}>
+                {mfaSaving ? 'Disabling...' : 'Disable 2FA'}
+              </button>
+            ) : (
+              <button type="submit" form="enable-mfa-form" className="btn btn-primary" disabled={mfaSaving || !mfaSetup}>
+                {mfaSaving ? 'Verifying...' : 'Enable 2FA'}
+              </button>
+            )}
+          </>
+        }
+      >
+        {mfaError && <div className="alert alert-error" role="alert">{mfaError}</div>}
+        {user?.twoFactorEnabled ? (
+          <form id="disable-mfa-form" onSubmit={(e) => void handleDisableMfa(e)} className="form-grid" noValidate>
+            <p style={{ gridColumn: '1 / -1', fontSize: 13, margin: 0 }}>
+              Two-factor authentication is currently <strong>enabled</strong> on your account.
+            </p>
+            <div className="field full">
+              <label htmlFor="mfa-disable-pw">Current Password *</label>
+              <input
+                id="mfa-disable-pw"
+                type="password"
+                autoComplete="current-password"
+                value={mfaDisablePassword}
+                onChange={(e) => setMfaDisablePassword(e.target.value)}
+              />
+            </div>
+          </form>
+        ) : (
+          <form id="enable-mfa-form" onSubmit={(e) => void handleEnableMfa(e)} className="form-grid" noValidate>
+            <p style={{ gridColumn: '1 / -1', fontSize: 12.5, color: 'var(--text-secondary)', margin: 0 }}>
+              Add this account to your authenticator app (Google Authenticator, Authy, 1Password) using the secret key below, then enter the 6-digit code to verify.
+            </p>
+            {mfaSetup && (
+              <div className="field full">
+                <label>Authenticator Secret Key</label>
+                <code style={{ padding: '8px 10px', background: 'var(--surface-2)', borderRadius: 6, fontSize: 13, wordBreak: 'break-all' }}>
+                  {mfaSetup.sharedKey}
+                </code>
+              </div>
+            )}
+            <div className="field full">
+              <label htmlFor="mfa-enable-code">6-Digit Verification Code *</label>
+              <input
+                id="mfa-enable-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+            </div>
+          </form>
+        )}
       </ModalDialog>
     </div>
   );

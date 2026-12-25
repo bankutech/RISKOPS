@@ -766,4 +766,196 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     expect(localStorage.getItem('riskops.theme')).toBe('dark');
     expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeInTheDocument();
   });
+
+  it('handles TOTP MFA step on LoginPage when requiresMfa is returned', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(null, { status: 401 });
+      }
+      if (url.includes('/api/v1/auth/login')) {
+        return new Response(JSON.stringify({
+          accessToken: '',
+          expiresAtUtc: new Date(Date.now() + 300_000).toISOString(),
+          user: {
+            id: 'u-1',
+            organizationId: 'o-1',
+            organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true,
+            email: 'admin@apexindustrial.demo',
+            fullName: 'Admin User',
+            roles: ['Admin'],
+            assignedFacilityIds: [],
+            twoFactorEnabled: true,
+          },
+          requiresMfa: true,
+          mfaToken: 'protected-mfa-token',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/auth/mfa/verify')) {
+        return new Response(JSON.stringify({
+          accessToken: 'jwt-after-mfa',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-1',
+            organizationId: 'o-1',
+            organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true,
+            email: 'admin@apexindustrial.demo',
+            fullName: 'Admin User',
+            roles: ['Admin'],
+            assignedFacilityIds: [],
+            twoFactorEnabled: true,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <LoginPage />
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/work email/i), 'admin@apexindustrial.demo');
+    await user.type(screen.getByLabelText(/password/i), 'DemoPass#2026');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+    const codeInput = await screen.findByPlaceholderText('123456');
+    await user.type(codeInput, '123456');
+    await user.click(screen.getByRole('button', { name: 'Verify Code' }));
+
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/auth/mfa/verify'),
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+  });
+
+  it('handles forgot password and reset password flow on LoginPage', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(null, { status: 401 });
+      }
+      if (url.includes('/api/v1/auth/forgot-password')) {
+        return new Response(JSON.stringify({
+          message: 'If an account with that email exists, a password reset link has been sent.',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/auth/reset-password')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <LoginPage />
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /forgot password\?/i }));
+    await user.type(screen.getByLabelText(/work email/i), 'engineer@apexindustrial.demo');
+    await user.click(screen.getByRole('button', { name: 'Send Reset Token' }));
+
+    expect(await screen.findByText(/if an account with that email exists/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Reset token'), 'sample-reset-token');
+    await user.type(screen.getByLabelText('New password'), 'NewStrong#Pass2026!');
+    await user.click(screen.getByRole('button', { name: /reset password/i }));
+
+    expect(await screen.findByText(/password has been reset/i)).toBeInTheDocument();
+  });
+
+  it('opens 2FA modal in AppShell, loads setup key, and enables TOTP', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/auth/refresh')) {
+        return new Response(JSON.stringify({
+          accessToken: 'test-jwt',
+          expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+          user: {
+            id: 'u-eng',
+            organizationId: 'o-1',
+            organizationName: 'Apex Industrial (Demo)',
+            isDemoOrganization: true,
+            email: 'engineer@apexindustrial.demo',
+            fullName: 'Rohan Kulkarni',
+            roles: ['RiskEngineer'],
+            assignedFacilityIds: [],
+            twoFactorEnabled: false,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/auth/mfa/setup')) {
+        return new Response(JSON.stringify({
+          sharedKey: 'JBSWY3DPEHPK3PXP',
+          authenticatorUri: 'otpauth://totp/RiskOps:engineer@apexindustrial.demo?secret=JBSWY3DPEHPK3PXP&issuer=RiskOps&digits=6',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/v1/auth/mfa/enable')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('/api/v1/auth/me')) {
+        return new Response(JSON.stringify({
+          id: 'u-eng',
+          organizationId: 'o-1',
+          organizationName: 'Apex Industrial (Demo)',
+          isDemoOrganization: true,
+          email: 'engineer@apexindustrial.demo',
+          fullName: 'Rohan Kulkarni',
+          roles: ['RiskEngineer'],
+          assignedFacilityIds: [],
+          twoFactorEnabled: true,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell><div>content</div></AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Two-Factor Authentication' }));
+
+    expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('123456'), '654321');
+    await user.click(screen.getByRole('button', { name: 'Enable 2FA' }));
+
+    await waitFor(() => {
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/auth/mfa/enable'),
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+  });
 });
