@@ -114,7 +114,7 @@ public interface IReportService
     Task<byte[]> GenerateFacilityRiskReportPdfAsync(Guid? facilityId, DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
     Task<byte[]> GenerateInspectionReportPdfAsync(Guid inspectionId, CancellationToken cancellationToken = default);
     Task<byte[]> GenerateCorrectiveActionsReportPdfAsync(Guid? facilityId, bool overdueOnly, DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
-    Task<byte[]> GenerateExecutiveSummaryPdfAsync(DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
+    Task<byte[]> GenerateExecutiveSummaryPdfAsync(Guid? facilityId, DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
     Task<byte[]> GenerateAssetMaintenanceReportPdfAsync(Guid? facilityId, bool overdueOnly, DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default);
     Task<byte[]> GenerateHistoricalComparisonPdfAsync(Guid? facilityId, int windowDays, CancellationToken cancellationToken = default);
     Task<string> GenerateHistoricalComparisonCsvAsync(Guid? facilityId, int windowDays, CancellationToken cancellationToken = default);

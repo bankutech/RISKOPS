@@ -83,13 +83,14 @@ public sealed class ReportsController : ControllerBase
 
     [HttpGet("executive-summary")]
     public async Task<IActionResult> ExecutiveSummaryReport(
+        [FromQuery] Guid? facilityId,
         [FromQuery] DateTime? fromUtc,
         [FromQuery] DateTime? toUtc,
         CancellationToken cancellationToken)
     {
         RiskOps.Application.Services.CodeAndConcurrencyHelper.ValidateDateRange(fromUtc, toUtc);
-        var pdf = await _reports.GenerateExecutiveSummaryPdfAsync(fromUtc, toUtc, cancellationToken);
-        await _audit.LogAsync("Report.Generated", "Report", "executive-summary",
+        var pdf = await _reports.GenerateExecutiveSummaryPdfAsync(facilityId, fromUtc, toUtc, cancellationToken);
+        await _audit.LogAsync("Report.Generated", "Report", "executive-summary", facilityId: facilityId,
             metadata: new { fromUtc, toUtc, bytes = pdf.Length }, cancellationToken: cancellationToken);
         return File(pdf, "application/pdf", $"riskops-executive-summary-{DateTime.UtcNow:yyyyMMdd}.pdf");
     }

@@ -1214,4 +1214,38 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
             .CountAsync(a => a.ActionType == "ImpairmentPermit.OverdueEscalated" && a.EntityId == permit.Id.ToString());
         Assert.Equal(1, impairmentEscCount);
     }
+
+    [Fact]
+    public async Task ExecutiveSummaryReport_SupportsOptionalFacilityScoping_AndDashboardRollupsWork()
+    {
+        var (adminClient, _) = await LoginAsync("admin@apexindustrial.demo");
+        using var _ = adminClient;
+
+        var facs = await adminClient.GetFromJsonAsync<PagedResult<FacilityDto>>("/api/v1/facilities?pageSize=2", JsonOpts);
+        Assert.NotNull(facs);
+        var facId = facs.Items[0].Id;
+
+        // Executive summary PDF scoped to facilityId
+        var pdfBytes = await adminClient.GetByteArrayAsync($"/api/v1/reports/executive-summary?facilityId={facId}");
+        Assert.True(pdfBytes.Length > 1000);
+        Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(pdfBytes, 0, 4));
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+            var audit = await db.AuditLogs.AsNoTracking()
+                .OrderByDescending(a => a.OccurredAt)
+                .FirstOrDefaultAsync(a => a.ActionType == "Report.Generated" && a.EntityId == "executive-summary");
+            Assert.NotNull(audit);
+            Assert.Equal(facId, audit.FacilityId);
+        }
+
+        // Dashboard SQL GROUP BY rollups
+        var dash = await adminClient.GetFromJsonAsync<DashboardDto>($"/api/v1/analytics/dashboard?facilityId={facId}", JsonOpts);
+        Assert.NotNull(dash);
+        Assert.Equal(6, dash.MonthlyTrends.Count);
+        Assert.Single(dash.FacilityComparison);
+        Assert.Equal(facId, dash.FacilityComparison[0].FacilityId);
+        Assert.NotEmpty(dash.CategoryBreakdown);
+    }
 }

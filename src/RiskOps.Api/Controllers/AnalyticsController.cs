@@ -65,9 +65,6 @@ public sealed class AnalyticsController : ControllerBase
         var inspectionsQuery = _db.Inspections.AsNoTracking().Where(i => facIds.Contains(i.FacilityId));
         if (fromUtc.HasValue) inspectionsQuery = inspectionsQuery.Where(i => i.ScheduledDate >= fromUtc.Value);
         if (toUtc.HasValue) inspectionsQuery = inspectionsQuery.Where(i => i.ScheduledDate <= toUtc.Value);
-        var inspections = facIds.Count == 0 ? [] : await inspectionsQuery
-            .Select(i => new { i.FacilityId, i.Status, i.ApprovedAt })
-            .ToListAsync(cancellationToken);
 
         var findingsQuery = _db.RiskFindings.AsNoTracking().Where(r => facIds.Contains(r.FacilityId));
         if (fromUtc.HasValue) findingsQuery = findingsQuery.Where(r => r.IdentifiedAt >= fromUtc.Value);
@@ -128,9 +125,12 @@ public sealed class AnalyticsController : ControllerBase
                 .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
         var totalAssets = assetCounts.Values.Sum();
 
-        var inspCounts = inspections
-            .GroupBy(i => i.FacilityId)
-            .ToDictionary(g => g.Key, g => g.Count());
+        var inspCounts = facIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await inspectionsQuery
+                .GroupBy(i => i.FacilityId)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
         var openFindingsByFac = openFindings
             .Select(f => new OpenFindingMetric(f.FacilityId, f.CurrentLevel, f.CurrentScore))
             .ToLookup(f => f.FacilityId);
@@ -146,58 +146,69 @@ public sealed class AnalyticsController : ControllerBase
             inspCounts,
             now);
 
-        var categoryBreakdown = findings
-            .GroupBy(f => f.Category)
-            .Select(g => new CategoryCountDto(g.Key.ToString(), g.Count()))
-            .OrderByDescending(x => x.Count)
-            .ToList();
+        var categoryBreakdown = facIds.Count == 0
+            ? []
+            : (await findingsQuery
+                .GroupBy(f => f.Category)
+                .Select(g => new { Category = g.Key, Count = g.Count() })
+                .OrderByDescending(x => x.Count)
+                .ToListAsync(cancellationToken))
+                .Select(x => new CategoryCountDto(x.Category.ToString(), x.Count))
+                .ToList();
 
         var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var earliestMonthStart = currentMonthStart.AddMonths(-5);
-        var monthTotals = new int[6];
-        var monthHighCrit = new int[6];
-        var monthScoreSum = new long[6];
-        var monthActions = new int[6];
-        var monthInspections = new int[6];
+        var nextMonthStart = currentMonthStart.AddMonths(1);
 
-        static int MonthBucket(DateTime ts, DateTime minMonthStart)
-            => (ts.Year - minMonthStart.Year) * 12 + (ts.Month - minMonthStart.Month);
+        var findingMonthly = facIds.Count == 0
+            ? []
+            : await findingsQuery
+                .Where(f => f.IdentifiedAt >= earliestMonthStart && f.IdentifiedAt < nextMonthStart)
+                .GroupBy(f => new { f.IdentifiedAt.Year, f.IdentifiedAt.Month })
+                .Select(g => new
+                {
+                    g.Key.Year,
+                    g.Key.Month,
+                    Total = g.Count(),
+                    HighCrit = g.Count(f => f.CurrentLevel == RiskLevel.High || f.CurrentLevel == RiskLevel.Critical),
+                    ScoreSum = g.Sum(f => (long)f.CurrentScore)
+                })
+                .ToListAsync(cancellationToken);
 
-        foreach (var f in findings)
-        {
-            var idx = MonthBucket(f.IdentifiedAt, earliestMonthStart);
-            if ((uint)idx < 6)
-            {
-                monthTotals[idx]++;
-                monthScoreSum[idx] += f.CurrentScore;
-                if (f.CurrentLevel is RiskLevel.High or RiskLevel.Critical) monthHighCrit[idx]++;
-            }
-        }
-        foreach (var a in actions)
-        {
-            if (!a.CompletedAt.HasValue) continue;
-            var idx = MonthBucket(a.CompletedAt.Value, earliestMonthStart);
-            if ((uint)idx < 6) monthActions[idx]++;
-        }
-        foreach (var ins in inspections)
-        {
-            if (!ins.ApprovedAt.HasValue) continue;
-            var idx = MonthBucket(ins.ApprovedAt.Value, earliestMonthStart);
-            if ((uint)idx < 6) monthInspections[idx]++;
-        }
+        var actionMonthly = facIds.Count == 0
+            ? []
+            : await actionsQuery
+                .Where(a => a.CompletedAt.HasValue && a.CompletedAt.Value >= earliestMonthStart && a.CompletedAt.Value < nextMonthStart)
+                .GroupBy(a => new { a.CompletedAt!.Value.Year, a.CompletedAt!.Value.Month })
+                .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })
+                .ToListAsync(cancellationToken);
+
+        var inspectionMonthly = facIds.Count == 0
+            ? []
+            : await inspectionsQuery
+                .Where(i => i.ApprovedAt.HasValue && i.ApprovedAt.Value >= earliestMonthStart && i.ApprovedAt.Value < nextMonthStart)
+                .GroupBy(i => new { i.ApprovedAt!.Value.Year, i.ApprovedAt!.Value.Month })
+                .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })
+                .ToListAsync(cancellationToken);
+
+        var findingMonthlyMap = findingMonthly.ToDictionary(x => (x.Year, x.Month));
+        var actionMonthlyMap = actionMonthly.ToDictionary(x => (x.Year, x.Month), x => x.Count);
+        var inspectionMonthlyMap = inspectionMonthly.ToDictionary(x => (x.Year, x.Month), x => x.Count);
 
         var trends = new List<MonthlyTrendPointDto>(6);
         for (var i = 0; i < 6; i++)
         {
             var mStart = earliestMonthStart.AddMonths(i);
-            var cnt = monthTotals[i];
+            var key = (mStart.Year, mStart.Month);
+            findingMonthlyMap.TryGetValue(key, out var fStats);
+            var cnt = fStats?.Total ?? 0;
             trends.Add(new MonthlyTrendPointDto(
                 mStart.ToString("MMM yyyy"),
                 cnt,
-                monthHighCrit[i],
-                monthActions[i],
-                monthInspections[i],
-                cnt == 0 ? 0 : Math.Round((double)monthScoreSum[i] / cnt, 1)));
+                fStats?.HighCrit ?? 0,
+                actionMonthlyMap.GetValueOrDefault(key),
+                inspectionMonthlyMap.GetValueOrDefault(key),
+                cnt == 0 ? 0 : Math.Round((double)fStats!.ScoreSum / cnt, 1)));
         }
 
         var facNameMap = facilities.ToDictionary(f => f.Id, f => f.Name);
@@ -288,11 +299,17 @@ public sealed class AnalyticsController : ControllerBase
             : await _db.ImpairmentPermits.AsNoTracking()
                 .CountAsync(p => facIds.Contains(p.FacilityId) && p.Status == ImpairmentStatus.Active, cancellationToken);
 
+        var pendingReviewInspections = facIds.Count == 0
+            ? 0
+            : await inspectionsQuery.CountAsync(
+                i => i.Status == InspectionStatus.Submitted || i.Status == InspectionStatus.UnderReview,
+                cancellationToken);
+
         return Ok(new DashboardDto(
             facilities.Count,
             totalAssets,
-            inspections.Count,
-            inspections.Count(i => i.Status is InspectionStatus.Submitted or InspectionStatus.UnderReview),
+            inspCounts.Values.Sum(),
+            pendingReviewInspections,
             openFindings.Count,
             openFindings.Count(f => f.CurrentLevel == RiskLevel.Critical),
             openFindings.Count(f => f.CurrentLevel == RiskLevel.High),

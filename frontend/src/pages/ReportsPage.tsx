@@ -55,7 +55,7 @@ export function ReportsPage() {
         );
       } else if (reportKey === 'executive-summary') {
         await downloadAuthorizedFile(
-          `/api/v1/reports/executive-summary${buildQuery({ fromUtc, toUtc })}`,
+          `/api/v1/reports/executive-summary${buildQuery({ facilityId: facilityId || undefined, fromUtc, toUtc })}`,
           'riskops-executive-summary.pdf',
         );
       } else if (reportKey === 'corrective-actions') {

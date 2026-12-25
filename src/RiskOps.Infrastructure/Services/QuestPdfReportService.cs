@@ -480,6 +480,7 @@ public sealed class QuestPdfReportService : IReportService
     }
 
     public async Task<byte[]> GenerateExecutiveSummaryPdfAsync(
+        Guid? facilityId,
         DateTime? fromUtc,
         DateTime? toUtc,
         CancellationToken cancellationToken = default)
@@ -488,7 +489,7 @@ public sealed class QuestPdfReportService : IReportService
         var restricted = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
 
         var facilities = await _db.Facilities.AsNoTracking()
-            .Where(f => restricted == null || restricted.Contains(f.Id))
+            .Where(f => (!facilityId.HasValue || f.Id == facilityId.Value) && (restricted == null || restricted.Contains(f.Id)))
             .OrderBy(f => f.Code)
             .Select(f => new { f.Id, f.Code, f.Name })
             .ToListAsync(cancellationToken);

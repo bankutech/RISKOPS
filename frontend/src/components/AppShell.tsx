@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -12,8 +12,10 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Moon,
   Settings,
   ShieldAlert,
+  Sun,
   Wrench,
   X,
 } from 'lucide-react';
@@ -57,6 +59,22 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwSaving, setPwSaving] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('riskops.theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('riskops.theme', theme);
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, [theme]);
 
   const visibleItems = NAV_ITEMS.filter((item) => !item.roles || hasRole(...item.roles));
   const coreItems = visibleItems.filter((i) => i.section === 'core');
@@ -207,6 +225,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="user-role">{user?.roles.map(roleDisplayName).join(', ')}</span>
               </div>
               <NotificationCenter />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                {theme === 'dark' ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
+              </button>
               <button
                 type="button"
                 className="btn btn-sm"

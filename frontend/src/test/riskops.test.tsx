@@ -724,4 +724,46 @@ describe('RiskOps UI Components & Auth Visibility', () => {
     expect(await screen.findByRole('option', { name: /View all 11 matching findings/ })).toBeInTheDocument();
     expect(await screen.findByRole('option', { name: /Main Sprinkler/ })).toBeInTheDocument();
   });
+
+  it('toggles dark mode theme and persists preference in localStorage (REV-002)', async () => {
+    localStorage.removeItem('riskops.theme');
+    mockFetchOnce(200, {
+      accessToken: 'test-jwt-theme',
+      expiresAtUtc: new Date(Date.now() + 900_000).toISOString(),
+      user: {
+        id: 'u-theme',
+        organizationId: 'o-1',
+        organizationName: 'Apex Industrial (Demo)',
+        isDemoOrganization: true,
+        email: 'engineer@apexindustrial.demo',
+        fullName: 'Rohan Kulkarni',
+        roles: ['RiskEngineer'],
+        assignedFacilityIds: [],
+      },
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ToastProvider>
+            <AuthProvider>
+              <AppShell><div>content</div></AppShell>
+            </AuthProvider>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByText('Rohan Kulkarni')).toBeInTheDocument());
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+
+    const toggleBtn = screen.getByRole('button', { name: 'Switch to dark mode' });
+    await user.click(toggleBtn);
+
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(localStorage.getItem('riskops.theme')).toBe('dark');
+    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeInTheDocument();
+  });
 });
