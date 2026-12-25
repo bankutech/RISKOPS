@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, Plus } from 'lucide-react';
@@ -27,6 +27,17 @@ export function InspectionDetailPage() {
 
   const [newItem, setNewItem] = useState({ category: 'FireProtection' as RiskCategory, prompt: '', response: 'Pending' as InspectionItemResponse, observationNotes: '' });
   const [findingForm, setFindingForm] = useState({ title: '', description: '', likelihood: 3, severity: 4, assessmentRationale: '', recommendedAction: '' });
+
+  const hasUnsavedWork = reviewModal !== null || itemModal || findingItem !== null;
+  useEffect(() => {
+    if (!hasUnsavedWork) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedWork]);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['inspection-detail', id],
