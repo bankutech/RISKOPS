@@ -181,7 +181,7 @@ a:hover {
 .nav-link.active {
   background: var(--nav-active-bg);
   color: var(--nav-active-text);
-  border-left-color: var(--nav-accent);
+  border-left: 2px solid var(--nav-accent);
 }
 
 .sidebar-footer {
@@ -229,16 +229,24 @@ a:hover {
 }
 
 .demo-pill {
+  font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #fcd34d;
+  background: var(--risk-mod-bg);
+  color: var(--risk-mod-text);
+  border: 1px solid var(--risk-mod-border);
   white-space: nowrap;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  flex-shrink: 0;
 }
 
 .topbar-right {
@@ -288,13 +296,19 @@ a:hover {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  background-image:
+    linear-gradient(to right, var(--blueprint-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--blueprint-line) 1px, transparent 1px);
+  background-size: 24px 24px;
   flex-wrap: wrap;
 }
 
 .page-title {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
@@ -324,13 +338,16 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 13px 16px;
+  padding: 11px 16px;
   border-bottom: 1px solid var(--border);
+  background: var(--bg-surface-subtle);
 }
 
 .panel-title {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
   color: var(--text-primary);
 }
 
@@ -354,28 +371,36 @@ a:hover {
 .kpi-card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
+  border-top: 2px solid var(--border-strong);
   border-radius: var(--radius);
-  padding: 14px 16px;
-  box-shadow: var(--shadow-xs);
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  transition: border-color 0.12s ease;
+}
+
+.kpi-card:hover {
+  border-color: var(--border-strong);
 }
 
 .kpi-label {
-  font-size: 11.5px;
-  font-weight: 500;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
 }
 
 .kpi-value {
-  font-size: 24px;
+  font-family: var(--font-mono);
+  font-size: 25px;
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
 .kpi-meta {
@@ -450,8 +475,18 @@ a:hover {
   border-color: var(--accent-hover);
 }
 
+.btn-secondary {
+  background: var(--bg-surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
 .btn-danger {
-  background: #fff;
+  background: var(--bg-surface);
   border-color: var(--risk-crit-border);
   color: var(--risk-crit-text);
 }
@@ -652,7 +687,7 @@ a:hover {
 }
 
 .data-table tbody tr:hover td {
-  background: #f8fafc;
+  background: var(--bg-hover);
 }
 
 .table-align-right {
@@ -901,21 +936,39 @@ dialog.mobile-nav-dialog .sidebar {
 }
 
 .login-hero {
-  background: var(--nav-bg);
+  background:
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px) 0 0 / 32px 32px,
+    radial-gradient(ellipse at top left, rgba(37, 99, 235, 0.16), transparent 60%),
+    var(--nav-bg);
   color: #f1f5f9;
-  padding: 48px 52px;
+  padding: clamp(32px, 5vw, 56px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  gap: 32px;
   border-right: 1px solid var(--nav-border);
 }
 
-.login-hero h1 {
-  font-size: 28px;
+.login-hero-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.02em;
-  max-width: 460px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #93c5fd;
+  margin-bottom: 14px;
+}
+
+.login-hero h1 {
+  font-size: clamp(28px, 3vw, 38px);
+  font-weight: 600;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  max-width: 480px;
 }
 
 .login-hero p {
@@ -923,6 +976,68 @@ dialog.mobile-nav-dialog .sidebar {
   max-width: 460px;
   margin-top: 12px;
   font-size: 14px;
+  line-height: 1.55;
+}
+
+.login-signal-card {
+  margin-top: 26px;
+  max-width: 440px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--nav-border);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.login-signal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7f92b0;
+  margin-bottom: 12px;
+}
+
+.login-signal-row {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 48px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 12.5px;
+  color: #e2e8f0;
+}
+
+.login-signal-bar {
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.login-signal-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.login-sandbox-callout {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.login-sandbox-callout p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
 }
 
 .login-panel-wrap {
@@ -946,7 +1061,7 @@ dialog.mobile-nav-dialog .sidebar {
 .progress-track {
   width: 100%;
   height: 6px;
-  background: #e2e8f0;
+  background: var(--border);
   border-radius: 3px;
   overflow: hidden;
 }
@@ -1314,7 +1429,7 @@ dialog.mobile-nav-dialog .sidebar {
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 12px;
-    background: var(--surface);
+    background: var(--bg-surface);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -1330,7 +1445,7 @@ dialog.mobile-nav-dialog .sidebar {
   .checklist-card-prompt {
     font-size: 13px;
     font-weight: 500;
-    color: var(--text);
+    color: var(--text-primary);
     line-height: 1.4;
   }
   .checklist-card-field {
@@ -1345,20 +1460,104 @@ dialog.mobile-nav-dialog .sidebar {
   }
 }
 
+/* Scoped Sandbox Planner (/planner) */
+.planner-shell {
+  min-height: 100dvh;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.planner-topbar {
+  height: var(--topbar-height);
+  padding: 0 24px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.planner-container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+}
+
+.planner-layout {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.planner-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.planner-item-card {
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.planner-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.planner-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.planner-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 960px) {
+  .planner-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Clean Print Summary Layout */
 @media print {
   .sidebar,
   .topbar,
+  .planner-topbar,
   .page-actions,
   .skip-link,
   .toast-region,
-  dialog {
+  dialog,
+  .planner-item-actions {
     display: none !important;
+  }
+  .planner-layout {
+    display: block !important;
   }
   .app-shell {
     display: block !important;
   }
-  .page-content {
+  .page-content,
+  .planner-container {
     padding: 0 !important;
   }
   .panel {

@@ -31,5 +31,7 @@ public class SmtpEmailSenderTests
         Assert.Equal(LogLevel.Information, logger.Entries[0].Level);
         Assert.Contains("user@example.com", logger.Entries[0].Message);
         Assert.Contains("Reset Password", logger.Entries[0].Message);
+        Assert.DoesNotContain("Token: 123", logger.Entries[0].Message);
+        Assert.Contains("redacted", logger.Entries[0].Message, StringComparison.OrdinalIgnoreCase);
     }
 }

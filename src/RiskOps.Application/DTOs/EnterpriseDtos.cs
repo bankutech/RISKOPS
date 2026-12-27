@@ -61,7 +61,8 @@ public sealed record InspectionTemplateDto(
     int UsageCount,
     IReadOnlyList<InspectionTemplateItemDto> Items,
     DateTime CreatedAt,
-    DateTime? UpdatedAt);
+    DateTime? UpdatedAt,
+    string? RowVersion = null);
 
 public sealed record UpsertInspectionTemplateItemRequest(
     RiskCategory Category,
@@ -73,7 +74,8 @@ public sealed record UpsertInspectionTemplateRequest(
     InspectionType InspectionType,
     string? Description,
     bool IsActive,
-    IReadOnlyList<UpsertInspectionTemplateItemRequest> Items);
+    IReadOnlyList<UpsertInspectionTemplateItemRequest> Items,
+    string? RowVersion = null);
 
 public sealed record EscalationPolicyDto(
     int Tier1MaxDays,

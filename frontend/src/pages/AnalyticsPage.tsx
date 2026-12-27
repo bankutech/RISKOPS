@@ -5,10 +5,12 @@ import { apiRequest, buildQuery } from '../api/client';
 import { ErrorBanner, LoadingState, RiskMatrix } from '../components/UiPrimitives';
 import type { DashboardDto, FacilityOptionDto, RiskIntelligenceDto } from '../types/api';
 import { formatEnum, riskBadgeClass } from '../utils/format';
+import { useChartTheme } from '../utils/useChartTheme';
 import { Link, useNavigate } from 'react-router-dom';
 
 export function AnalyticsPage() {
   const navigate = useNavigate();
+  const chartTheme = useChartTheme();
   const [facilityId, setFacilityId] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -60,13 +62,22 @@ export function AnalyticsPage() {
           <h1 className="page-title">Analytics & Exposure Trends</h1>
           <p className="page-subtitle">Cross-facility comparisons, category concentration, and monthly remediation velocity.</p>
         </div>
-        <div className="page-actions" style={{ flexWrap: 'wrap' }}>
-          <select className="filter-select" aria-label="Filter analytics by facility" value={facilityId} onChange={(e) => setFacilityId(e.target.value)}>
-            <option value="">All Authorized Facilities</option>
-            {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
-          </select>
-          <input type="date" className="filter-select" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
-          <input type="date" className="filter-select" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+        <div className="page-actions" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 500, color: 'var(--text-muted)' }}>
+            Facility
+            <select className="filter-select" aria-label="Filter analytics by facility" value={facilityId} onChange={(e) => setFacilityId(e.target.value)}>
+              <option value="">All Authorized Facilities</option>
+              {facilities?.map((f) => <option key={f.id} value={f.id}>{f.code} — {f.name}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 500, color: 'var(--text-muted)' }}>
+            From
+            <input type="date" className="filter-select" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 500, color: 'var(--text-muted)' }}>
+            To
+            <input type="date" className="filter-select" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          </label>
           {hasFilters && (
             <button type="button" className="btn btn-sm" onClick={() => { setFacilityId(''); setFromDate(''); setToDate(''); }}>
               Reset
@@ -104,7 +115,7 @@ export function AnalyticsPage() {
               <div className="kpi-value">{intel.averageScoreReductionPct.toFixed(1)}%</div>
               <div className="kpi-meta">{intel.reassessedFindingsCount} reassessed finding(s)</div>
             </div>
-            <div className="kpi-card">
+            <div className={`kpi-card ${intel.overdueMaintenanceAssetsCount > 0 ? 'crit' : 'ok'}`}>
               <div className="kpi-label">Overdue PM Assets</div>
               <div className="kpi-value" style={{ color: intel.overdueMaintenanceAssetsCount > 0 ? 'var(--risk-crit-text)' : undefined }}>
                 {intel.overdueMaintenanceAssetsCount}
@@ -200,11 +211,11 @@ export function AnalyticsPage() {
           <div className="panel-body" style={{ height: 290 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={categoryData} layout="vertical" margin={{ top: 4, right: 16, left: 24, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
-                <YAxis type="category" dataKey="label" width={135} tick={{ fontSize: 11, fill: '#475569' }} />
-                <Tooltip />
-                <Bar dataKey="count" name="Findings" fill="#1d4ed8" isAnimationActive={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} horizontal={false} />
+                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                <YAxis type="category" dataKey="label" width={135} tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                <Tooltip contentStyle={chartTheme.tooltipStyle} labelStyle={chartTheme.tooltipLabelStyle} />
+                <Bar dataKey="count" name="Findings" fill={chartTheme.primary} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -230,14 +241,14 @@ export function AnalyticsPage() {
         <div className="panel-body" style={{ height: 260 }}>
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data.monthlyTrends} margin={{ top: 8, right: 16, left: -8, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#475569' }} />
-              <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
-              <Tooltip />
+              <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
+              <XAxis dataKey="month" tick={{ fontSize: 11, fill: chartTheme.axis }} />
+              <YAxis allowDecimals={false} domain={[0, 'auto']} tick={{ fontSize: 11, fill: chartTheme.axis }} />
+              <Tooltip contentStyle={chartTheme.tooltipStyle} labelStyle={chartTheme.tooltipLabelStyle} />
               <Legend wrapperStyle={{ fontSize: 11.5 }} />
-              <Line type="monotone" dataKey="averageAssessmentScore" name="Avg Risk Score" stroke="#ea580c" strokeWidth={2} isAnimationActive={false} />
-              <Line type="monotone" dataKey="inspectionsApproved" name="Inspections Approved" stroke="#1d4ed8" strokeWidth={2} isAnimationActive={false} />
-              <Line type="monotone" dataKey="actionsCompleted" name="Actions Completed" stroke="#15803d" strokeWidth={2} isAnimationActive={false} />
+              <Line type="linear" dataKey="averageAssessmentScore" name="Avg Risk Score" stroke={chartTheme.warning} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+              <Line type="linear" dataKey="inspectionsApproved" name="Inspections Approved" stroke={chartTheme.primary} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+              <Line type="linear" dataKey="actionsCompleted" name="Actions Completed" stroke={chartTheme.success} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>

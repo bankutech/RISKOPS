@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { BrandMark } from '../components/BrandMark';
 
 const DEMO_ACCOUNTS = [
   { role: 'Administrator (Apex)', email: 'admin@apexindustrial.demo' },
@@ -129,26 +130,48 @@ export function LoginPage() {
     <div className="login-shell">
       <div className="login-hero">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className="brand-mark" aria-hidden="true">RO</span>
+          <BrandMark size={30} />
           <div>
             <div className="brand-name" style={{ fontSize: 15 }}>RISKOPS</div>
-            <div className="brand-sub">Enterprise Property Risk Intelligence</div>
+            <div className="brand-sub">Property Risk Intelligence</div>
           </div>
         </div>
 
         <div>
-          <h1>Engineering-driven risk identification, prioritization, and loss prevention.</h1>
+          <div className="login-hero-tag">Loss Prevention Engineering</div>
+          <h1>Deterministic hazard scoring, inspections, and verified CAPA closure.</h1>
           <p>
-            Manage multi-facility asset inventories, structured field inspections, explainable 5×5 risk
-            assessments, corrective action verification, executive reporting, and immutable audit trails
-            on ASP.NET Core, SQL Server, and React.
+            Run multi-facility asset inventories, structured field checklists, explainable 5×5 risk
+            assessments, fire-protection impairment permits, and immutable audit trails in one workspace.
           </p>
+          <div className="login-signal-card" aria-label="Sample risk prioritization preview">
+            <div className="login-signal-header">
+              <span>Sample Priority Index</span>
+              <span>L × S / 25</span>
+            </div>
+            {[
+              { label: 'Fire Pump Impairment', pct: 80, score: '20', color: '#ef4444' },
+              { label: 'Thermal Hotspot — Feeder #3', pct: 64, score: '16', color: '#f97316' },
+              { label: 'Secondary Bund Joint Crack', pct: 48, score: '12', color: '#eab308' },
+              { label: 'Exit Signage Battery Low', pct: 24, score: '06', color: '#22c55e' },
+            ].map((row) => (
+              <div key={row.label} className="login-signal-row">
+                <span>{row.label}</span>
+                <div className="login-signal-bar">
+                  <span style={{ width: `${row.pct}%`, background: row.color }} />
+                </div>
+                <span className="mono" style={{ textAlign: 'right', fontSize: 11.5, color: '#cbd5e1' }}>
+                  {row.score}/25
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: '#94a3b8', fontSize: 12 }}>
-          <ShieldCheck size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2, color: '#60a5fa' }} />
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: '#94a3b8', fontSize: 11.5, maxWidth: 460 }}>
+          <ShieldCheck size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2, color: '#60a5fa' }} />
           <span>
-            Independent educational portfolio project inspired by industrial loss prevention engineering.
+            Independent portfolio project inspired by industrial loss prevention engineering.
             Not affiliated with or endorsed by FM. Risk scores do not predict actual insurance losses.
           </span>
         </div>
@@ -163,7 +186,7 @@ export function LoginPage() {
             {mode === 'reset' && 'Enter reset token'}
           </h2>
           <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4, marginBottom: 20 }}>
-            {mode === 'login' && 'Authenticate with your organization credentials to continue.'}
+            {mode === 'login' && 'Use your work email to open your team workspace.'}
             {mode === 'mfa' && 'Enter the 6-digit code from your authenticator app.'}
             {mode === 'forgot' && 'Enter your work email to receive a password reset token.'}
             {mode === 'reset' && 'Paste the reset token and choose a new password.'}
@@ -318,6 +341,18 @@ export function LoginPage() {
                 Back to sign in
               </button>
             </form>
+          )}
+
+          {mode === 'login' && (
+            <div className="login-sandbox-callout">
+              <div>
+                <strong style={{ fontSize: 12.5 }}>Exploring without an account?</strong>
+                <p>Run a local 5×5 risk plan with CSV export in your browser.</p>
+              </div>
+              <Link to="/planner" className="btn btn-sm btn-secondary">
+                Open Sandbox <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
           )}
 
           {import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true' && (

@@ -125,12 +125,19 @@ public sealed class AnalyticsController : ControllerBase
                 .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
         var totalAssets = assetCounts.Values.Sum();
 
-        var inspCounts = facIds.Count == 0
-            ? new Dictionary<Guid, int>()
+        var inspStats = facIds.Count == 0
+            ? []
             : await inspectionsQuery
                 .GroupBy(i => i.FacilityId)
-                .Select(g => new { g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+                .Select(g => new
+                {
+                    g.Key,
+                    Count = g.Count(),
+                    PendingReview = g.Count(i => i.Status == InspectionStatus.Submitted || i.Status == InspectionStatus.UnderReview)
+                })
+                .ToListAsync(cancellationToken);
+        var inspCounts = inspStats.ToDictionary(x => x.Key, x => x.Count);
+        var pendingReviewInspections = inspStats.Sum(x => x.PendingReview);
         var openFindingsByFac = openFindings
             .Select(f => new OpenFindingMetric(f.FacilityId, f.CurrentLevel, f.CurrentScore))
             .ToLookup(f => f.FacilityId);
@@ -146,23 +153,30 @@ public sealed class AnalyticsController : ControllerBase
             inspCounts,
             now);
 
-        var categoryBreakdown = facIds.Count == 0
-            ? []
-            : (await findingsQuery
-                .GroupBy(f => f.Category)
-                .Select(g => new { Category = g.Key, Count = g.Count() })
-                .OrderByDescending(x => x.Count)
-                .ToListAsync(cancellationToken))
-                .Select(x => new CategoryCountDto(x.Category.ToString(), x.Count))
-                .ToList();
+        var categoryBreakdown = findings
+            .GroupBy(f => f.Category)
+            .Select(g => new CategoryCountDto(g.Key.ToString(), g.Count()))
+            .OrderByDescending(x => x.Count)
+            .ToList();
 
         var currentMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var earliestMonthStart = currentMonthStart.AddMonths(-5);
         var nextMonthStart = currentMonthStart.AddMonths(1);
 
+        // Trend charts always show the full trailing 6-month window scoped by facility access
+        // (never zeroed out when the user filters KPIs/matrix to "Last 30 Days").
+        var trendFindingsBase = _db.RiskFindings.AsNoTracking().Where(r => facIds.Contains(r.FacilityId));
+        var trendInspectionsBase = _db.Inspections.AsNoTracking().Where(i => facIds.Contains(i.FacilityId));
+        var trendActionsBase = _db.CorrectiveActions.AsNoTracking().Where(a => facIds.Contains(a.FacilityId));
+        if (_currentUser.IsInRole(RoleNames.MaintenanceEngineer) &&
+            !_currentUser.HasAnyRole(RoleNames.Administrator, RoleNames.RiskEngineer, RoleNames.FacilityManager, RoleNames.Management))
+        {
+            trendActionsBase = trendActionsBase.Where(a => a.AssignedToUserId == _currentUser.UserId);
+        }
+
         var findingMonthly = facIds.Count == 0
             ? []
-            : await findingsQuery
+            : await trendFindingsBase
                 .Where(f => f.IdentifiedAt >= earliestMonthStart && f.IdentifiedAt < nextMonthStart)
                 .GroupBy(f => new { f.IdentifiedAt.Year, f.IdentifiedAt.Month })
                 .Select(g => new
@@ -177,7 +191,7 @@ public sealed class AnalyticsController : ControllerBase
 
         var actionMonthly = facIds.Count == 0
             ? []
-            : await actionsQuery
+            : await trendActionsBase
                 .Where(a => a.CompletedAt.HasValue && a.CompletedAt.Value >= earliestMonthStart && a.CompletedAt.Value < nextMonthStart)
                 .GroupBy(a => new { a.CompletedAt!.Value.Year, a.CompletedAt!.Value.Month })
                 .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })
@@ -185,7 +199,7 @@ public sealed class AnalyticsController : ControllerBase
 
         var inspectionMonthly = facIds.Count == 0
             ? []
-            : await inspectionsQuery
+            : await trendInspectionsBase
                 .Where(i => i.ApprovedAt.HasValue && i.ApprovedAt.Value >= earliestMonthStart && i.ApprovedAt.Value < nextMonthStart)
                 .GroupBy(i => new { i.ApprovedAt!.Value.Year, i.ApprovedAt!.Value.Month })
                 .Select(g => new { g.Key.Year, g.Key.Month, Count = g.Count() })
@@ -298,12 +312,6 @@ public sealed class AnalyticsController : ControllerBase
             ? 0
             : await _db.ImpairmentPermits.AsNoTracking()
                 .CountAsync(p => facIds.Contains(p.FacilityId) && p.Status == ImpairmentStatus.Active, cancellationToken);
-
-        var pendingReviewInspections = facIds.Count == 0
-            ? 0
-            : await inspectionsQuery.CountAsync(
-                i => i.Status == InspectionStatus.Submitted || i.Status == InspectionStatus.UnderReview,
-                cancellationToken);
 
         return Ok(new DashboardDto(
             facilities.Count,

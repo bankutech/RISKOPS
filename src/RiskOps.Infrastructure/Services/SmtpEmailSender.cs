@@ -23,8 +23,8 @@ public sealed class SmtpEmailSender : IEmailSender
         if (string.IsNullOrWhiteSpace(host))
         {
             _logger.LogInformation(
-                "SMTP is not configured (Smtp:Host is empty). Email to {ToEmail} | Subject: {Subject} | Body: {Body}",
-                toEmail, subject, htmlBody);
+                "SMTP is not configured (Smtp:Host is empty). Email delivery skipped for {ToEmail} | Subject: {Subject} | Body length: {BodyLength} (content redacted for security).",
+                toEmail, subject, htmlBody?.Length ?? 0);
             return;
         }
 

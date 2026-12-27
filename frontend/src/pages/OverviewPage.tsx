@@ -20,6 +20,7 @@ import type { DashboardDto, FacilityOptionDto } from '../types/api';
 import { ErrorBanner, LoadingState, RiskMatrix } from '../components/UiPrimitives';
 import { useToast } from '../components/ToastContext';
 import { formatDate, formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
+import { useChartTheme } from '../utils/useChartTheme';
 
 const LEVEL_COLORS: Record<string, string> = {
   Low: '#15803d',
@@ -31,6 +32,7 @@ const LEVEL_COLORS: Record<string, string> = {
 export function OverviewPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
+  const chartTheme = useChartTheme();
   const [facilityId, setFacilityId] = useState('');
   const [dateRange, setDateRange] = useState<'all' | '30d' | '90d' | '180d'>('all');
 
@@ -178,15 +180,15 @@ export function OverviewPage() {
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={data.facilityComparison} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                      <XAxis dataKey="facilityCode" tick={{ fontSize: 11, fill: '#475569' }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
-                      <Tooltip />
+                      <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
+                      <XAxis dataKey="facilityCode" tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                      <Tooltip contentStyle={chartTheme.tooltipStyle} labelStyle={chartTheme.tooltipLabelStyle} />
                       <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                      <Bar dataKey="criticalFindings" name="Critical" stackId="a" fill="#dc2626" isAnimationActive={false} />
-                      <Bar dataKey="highFindings" name="High" stackId="a" fill="#ea580c" isAnimationActive={false} />
-                      <Bar dataKey="moderateFindings" name="Moderate" stackId="a" fill="#ca8a04" isAnimationActive={false} />
-                      <Bar dataKey="lowFindings" name="Low" stackId="a" fill="#15803d" isAnimationActive={false} />
+                      <Bar dataKey="criticalFindings" name="Critical" stackId="a" fill={chartTheme.critical} isAnimationActive={false} />
+                      <Bar dataKey="highFindings" name="High" stackId="a" fill={chartTheme.warning} isAnimationActive={false} />
+                      <Bar dataKey="moderateFindings" name="Moderate" stackId="a" fill={chartTheme.moderate} isAnimationActive={false} />
+                      <Bar dataKey="lowFindings" name="Low" stackId="a" fill={chartTheme.success} isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
@@ -224,14 +226,14 @@ export function OverviewPage() {
               <div className="panel-body" style={{ height: 240 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={data.monthlyTrends} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#475569' }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
-                    <Tooltip />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
+                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                    <YAxis allowDecimals={false} domain={[0, 'auto']} tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                    <Tooltip contentStyle={chartTheme.tooltipStyle} labelStyle={chartTheme.tooltipLabelStyle} />
                     <Legend wrapperStyle={{ fontSize: 11.5 }} />
-                    <Line type="monotone" dataKey="findingsIdentified" name="Findings Identified" stroke="#1d4ed8" strokeWidth={2} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="highOrCriticalIdentified" name="High / Critical" stroke="#dc2626" strokeWidth={2} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="actionsCompleted" name="Actions Completed" stroke="#15803d" strokeWidth={2} isAnimationActive={false} />
+                    <Line type="linear" dataKey="findingsIdentified" name="Findings Identified" stroke={chartTheme.primary} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+                    <Line type="linear" dataKey="highOrCriticalIdentified" name="High / Critical" stroke={chartTheme.critical} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
+                    <Line type="linear" dataKey="actionsCompleted" name="Actions Completed" stroke={chartTheme.success} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -247,13 +249,13 @@ export function OverviewPage() {
               <div className="panel-body" style={{ height: 240 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.riskDistribution} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="level" tick={{ fontSize: 11.5, fill: '#475569' }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
-                    <Tooltip />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
+                    <XAxis dataKey="level" tick={{ fontSize: 11.5, fill: chartTheme.axis }} />
+                    <YAxis allowDecimals={false} domain={[0, 'auto']} tick={{ fontSize: 11, fill: chartTheme.axis }} />
+                    <Tooltip contentStyle={chartTheme.tooltipStyle} labelStyle={chartTheme.tooltipLabelStyle} />
                     <Bar dataKey="count" name="Open Findings" isAnimationActive={false}>
                       {data.riskDistribution.map((entry) => (
-                        <Cell key={entry.level} fill={LEVEL_COLORS[entry.level] ?? '#64748b'} />
+                        <Cell key={entry.level} fill={LEVEL_COLORS[entry.level] ?? chartTheme.axis} />
                       ))}
                     </Bar>
                   </BarChart>

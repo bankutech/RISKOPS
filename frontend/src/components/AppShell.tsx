@@ -26,6 +26,7 @@ import { useAuth } from '../auth/AuthContext';
 import type { MfaSetupResponse, RoleName } from '../types/api';
 import { roleDisplayName } from '../utils/format';
 import { CommandPalette } from './CommandPalette';
+import { BrandMark } from './BrandMark';
 import { NotificationCenter } from './NotificationCenter';
 import { useToast } from './ToastContext';
 import { ModalDialog } from './UiPrimitives';
@@ -64,6 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [mfaOpen, setMfaOpen] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null);
   const [mfaQrDataUrl, setMfaQrDataUrl] = useState<string | null>(null);
+  const [mfaQrError, setMfaQrError] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaDisablePassword, setMfaDisablePassword] = useState('');
   const [mfaError, setMfaError] = useState<string | null>(null);
@@ -89,14 +91,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     let cancelled = false;
     if (!mfaSetup?.authenticatorUri) {
       setMfaQrDataUrl(null);
+      setMfaQrError(false);
       return;
     }
+    setMfaQrError(false);
     QRCode.toDataURL(mfaSetup.authenticatorUri, { width: 180, margin: 1 })
       .then((url) => {
         if (!cancelled) setMfaQrDataUrl(url);
       })
       .catch(() => {
-        if (!cancelled) setMfaQrDataUrl(null);
+        if (!cancelled) {
+          setMfaQrDataUrl(null);
+          setMfaQrError(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -115,7 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <aside className="sidebar" aria-label="Primary navigation">
       <div className="sidebar-sticky">
       <div className="sidebar-brand">
-        <span className="brand-mark" aria-hidden="true">RO</span>
+        <BrandMark size={28} />
         <div className="brand-text" style={{ flex: 1, minWidth: 0 }}>
           <span className="brand-name">RISKOPS</span>
           <span className="brand-sub">Loss Prevention</span>
@@ -345,6 +352,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <ShieldCheck size={14} aria-hidden="true" />
                 <span>{user?.twoFactorEnabled ? '2FA On' : '2FA'}</span>
               </button>
+              <span className="topbar-divider" aria-hidden="true" />
               <button
                 type="button"
                 className="btn btn-sm"
@@ -455,7 +463,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </p>
             {mfaSetup && (
               <>
-                {mfaQrDataUrl && (
+                {mfaQrDataUrl ? (
                   <div className="field full" style={{ alignItems: 'center', textAlign: 'center' }}>
                     <img
                       src={mfaQrDataUrl}
@@ -465,10 +473,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                       style={{ borderRadius: 8, background: '#ffffff', padding: 6, border: '1px solid var(--border)' }}
                     />
                   </div>
-                )}
+                ) : mfaQrError ? (
+                  <p className="field full" style={{ fontSize: 12, color: 'var(--text-muted)', margin: 0 }}>
+                    Could not render QR image. Enter the secret key below manually in your authenticator app.
+                  </p>
+                ) : null}
                 <div className="field full">
                   <label>Authenticator Secret Key</label>
-                  <code style={{ padding: '8px 10px', background: 'var(--surface-2)', borderRadius: 6, fontSize: 13, wordBreak: 'break-all' }}>
+                  <code style={{ padding: '8px 10px', background: 'var(--bg-surface-subtle)', border: '1px solid var(--border)', borderRadius: 6, fontSize: 13, wordBreak: 'break-all', color: 'var(--text-primary)' }}>
                     {mfaSetup.sharedKey}
                   </code>
                 </div>

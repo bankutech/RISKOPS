@@ -112,6 +112,7 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.True(allFacs.TotalCount >= 5);
 
         // Accessing an unassigned facility directly returns 403
+        Assert.NotNull(managerAuth.User);
         var unassigned = allFacs.Items.First(f => !managerAuth.User.AssignedFacilityIds.Contains(f.Id));
         var forbiddenResp = await managerClient.GetAsync($"/api/v1/facilities/{unassigned.Id}");
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenResp.StatusCode);
@@ -201,6 +202,7 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.Single(risk.AssessmentHistory);
 
         // 5. Create & Assign Corrective Action to Maintenance Engineer
+        Assert.NotNull(maintAuth.User);
         var actionResp = await engClient.PostAsJsonAsync("/api/v1/actions", new CreateCorrectiveActionRequest(
             risk.Id, "Replace Cooling Loop Pressure Gauge", "Install calibrated glycerin-filled gauge.",
             ActionPriority.Critical, DateTime.UtcNow.AddDays(5), maintAuth.User.Id));
@@ -404,6 +406,7 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
 
         var actions = await maintClient.GetFromJsonAsync<PagedResult<CorrectiveActionSummaryDto>>("/api/v1/actions?pageSize=20", JsonOpts);
         Assert.NotNull(actions);
+        Assert.NotNull(maintAuth.User);
         Assert.All(actions.Items, a => Assert.Equal(maintAuth.User.Id, a.AssignedToUserId));
 
         if (actions.Items.Count > 0)
@@ -795,7 +798,7 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
                 "Test reusable hydrant checklist",
                 true,
                 [new UpsertInspectionTemplateItemRequest(RiskCategory.FireProtection, "Confirm hydrant static pressure meets minimum.", 1)]));
-        Assert.Equal(HttpStatusCode.OK, tplResp.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, tplResp.StatusCode);
         var template = await tplResp.Content.ReadFromJsonAsync<InspectionTemplateDto>(JsonOpts);
         Assert.NotNull(template);
 
@@ -852,6 +855,7 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
         Assert.NotNull(risk);
 
         // Action A (prerequisite)
+        Assert.NotNull(engAuth.User);
         var aResp = await engClient.PostAsJsonAsync("/api/v1/actions", new CreateCorrectiveActionRequest(
             risk.Id, "Step A: De-energize feeder", "Isolate circuit.", ActionPriority.High,
             DateTime.UtcNow.AddDays(5), engAuth.User.Id));
@@ -1121,6 +1125,7 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
 
         var dash = await managerClient.GetFromJsonAsync<DashboardDto>("/api/v1/analytics/dashboard", JsonOpts);
         Assert.NotNull(dash);
+        Assert.NotNull(managerAuth.User);
         Assert.All(dash.RecentActivities, ev =>
         {
             Assert.Null(ev.PreviousValueJson);
@@ -1298,5 +1303,11 @@ public sealed class EndToEndWorkflowTests : IClassFixture<RiskOpsWebAppFactory>
             Assert.Equal(2, okResult.ImportedCount);
             Assert.Empty(okResult.Errors);
         }
+
+        // 4. Regression check (TENANT-001): imported assets must carry OrganizationId and be visible via tenant-scoped query
+        var fetched = await engClient.GetFromJsonAsync<PagedResult<AssetDto>>($"/api/v1/assets?search={tag1}", JsonOpts);
+        Assert.NotNull(fetched);
+        Assert.Equal(1, fetched.TotalCount);
+        Assert.Equal(tag1, fetched.Items[0].AssetTag);
     }
 }

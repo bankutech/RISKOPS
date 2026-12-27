@@ -390,12 +390,23 @@ public sealed class AssetsController : ControllerBase
         if (!file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new ProblemDetails { Title = "Invalid import file", Detail = "Only .csv files are supported for asset import." });
 
+        const int maxImportRows = 2000;
         using var reader = new StreamReader(file.OpenReadStream());
         var lines = new List<string>();
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
             if (!string.IsNullOrWhiteSpace(line))
+            {
                 lines.Add(line);
+                if (lines.Count > maxImportRows + 1)
+                {
+                    return BadRequest(new ProblemDetails
+                    {
+                        Title = "Import limit exceeded",
+                        Detail = $"CSV import is limited to {maxImportRows} data rows per batch."
+                    });
+                }
+            }
         }
 
         if (lines.Count < 2)
@@ -422,6 +433,7 @@ public sealed class AssetsController : ControllerBase
                 Detail = "CSV header must include FacilityCode, AssetTag, Name, Category, and Criticality columns."
             });
 
+        var restrictedFacilityIds = await _facilityAccess.GetRestrictedFacilityIdsAsync(cancellationToken);
         var facilities = await _db.Facilities.AsNoTracking()
             .ToDictionaryAsync(f => f.Code.ToUpperInvariant(), f => f, cancellationToken);
 
@@ -453,11 +465,7 @@ public sealed class AssetsController : ControllerBase
                 continue;
             }
 
-            try
-            {
-                await _facilityAccess.EnsureFacilityAccessAsync(facility.Id, cancellationToken);
-            }
-            catch (ForbiddenException)
+            if (restrictedFacilityIds is not null && !restrictedFacilityIds.Contains(facility.Id))
             {
                 errors.Add(new AssetImportErrorDto(rowNumber, assetTag, $"Access denied for facility '{facilityCode}'."));
                 continue;
@@ -503,6 +511,7 @@ public sealed class AssetsController : ControllerBase
 
             toInsert.Add(new Asset
             {
+                OrganizationId = _currentUser.OrganizationId,
                 FacilityId = facility.Id,
                 AssetTag = assetTag,
                 Name = name,

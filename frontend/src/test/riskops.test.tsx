@@ -1043,7 +1043,9 @@ describe('RiskOps UI Components & Auth Visibility', () => {
       expect(stored[0].itemId).toBe('item-1');
 
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
-      window.dispatchEvent(new Event('online'));
+      await act(async () => {
+        window.dispatchEvent(new Event('online'));
+      });
 
       await waitFor(() => {
         expect(fetchSpy).toHaveBeenCalledWith(

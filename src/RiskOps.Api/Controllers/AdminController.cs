@@ -70,9 +70,10 @@ public sealed class AdminController : ControllerBase
         org.ContactEmail = request.ContactEmail?.Trim();
         org.Description = request.Description?.Trim();
 
+        var updated = new { org.Name, org.Industry, org.HeadquartersLocation, org.ContactEmail, org.Description };
         await _db.SaveChangesAsync(cancellationToken);
         await _audit.LogAsync("Organization.Updated", nameof(Organization), org.Id.ToString(),
-            previousValue: previous, newValue: request, cancellationToken: cancellationToken);
+            previousValue: previous, newValue: updated, cancellationToken: cancellationToken);
 
         return Ok(new OrganizationDto(
             org.Id, org.Code, org.Name, org.Industry, org.HeadquartersLocation,

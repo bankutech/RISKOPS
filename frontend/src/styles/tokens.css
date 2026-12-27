@@ -1,37 +1,53 @@
 :root {
-  /* Brand & Navigation Surface */
-  --nav-bg: #0f172a;
-  --nav-surface: #172136;
-  --nav-border: #22304a;
+  /* Brand & Navigation Surface (Industrial Swiss Control Room) */
+  --nav-bg: #0a101d;
+  --nav-surface: #121c30;
+  --nav-border: #1d2a44;
   --nav-text: #cbd5e1;
-  --nav-text-muted: #7c8da6;
-  --nav-active-bg: #1e2d49;
+  --nav-text-muted: #7b8fa8;
+  --nav-active-bg: #16233c;
   --nav-active-text: #f8fafc;
-  --nav-accent: #3b82f6;
+  --nav-accent: #f59e0b;
 
   /* Content Surfaces */
-  --bg-canvas: #f3f5f8;
+  --bg-canvas: #f0f2f5;
   --bg-surface: #ffffff;
-  --bg-surface-subtle: #f8fafc;
-  --bg-hover: #f1f5f9;
+  --bg-surface-subtle: #f6f8fa;
+  --bg-hover: #eaedf2;
 
-  /* Borders */
-  --border: #dfe5ec;
-  --border-strong: #c8d2de;
+  /* Blueprint / Control-Room Grid */
+  --blueprint-line: rgba(15, 23, 42, 0.045);
 
-  /* Typography (WCAG AA >= 4.5:1 verified against #f3f5f8 & #ffffff) */
-  --text-primary: #0f172a;
-  --text-secondary: #3f4f63;
-  --text-muted: #526074;
+  /* Crisp 1px Hairline Borders */
+  --border: #d4dbe4;
+  --border-strong: #b4bfce;
+
+  /* Typography (WCAG AA >= 4.5:1 verified) */
+  --text-primary: #0a101d;
+  --text-secondary: #37465c;
+  --text-muted: #4f5f75;
 
   --font-sans: 'IBM Plex Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Primary Action Accent */
+  /* Primary Action Accent & Hazard Signals */
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --accent-subtle: #eff6ff;
-  --accent-border: #bfdbfe;
+  --accent-border: #93c5fd;
+  --signal-amber: #d97706;
+  --signal-vermilion: #dc2626;
+
+  /* Charts & Data Visualization */
+  --chart-grid: #e2e8f0;
+  --chart-axis: #475569;
+  --chart-tooltip-bg: #ffffff;
+  --chart-tooltip-border: #cbd5e1;
+  --chart-tooltip-text: #0f172a;
+  --chart-series-primary: #2563eb;
+  --chart-series-critical: #dc2626;
+  --chart-series-warning: #ea580c;
+  --chart-series-success: #15803d;
 
   /* Semantic Risk Bands (WCAG AA compliant contrast) */
   --risk-low-bg: #f0fdf4;
@@ -63,26 +79,28 @@
   --status-neutral-text: #334155;
   --status-neutral-border: #cbd5e1;
 
-  /* Layout Metrics */
+  /* Layout Metrics — Sharp Swiss Precision, Zero Fluffy Shadows */
   --sidebar-width: 244px;
-  --topbar-height: 54px;
-  --radius-sm: 4px;
-  --radius: 6px;
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --shadow-dialog: 0 16px 40px rgba(15, 23, 42, 0.18);
+  --topbar-height: 52px;
+  --radius-sm: 2px;
+  --radius: 3px;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-dialog: 0 20px 50px rgba(10, 16, 29, 0.28);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: #0b1120;
-  --bg-surface: #111827;
-  --bg-surface-subtle: #1e293b;
-  --bg-hover: #1f2937;
+  --bg-canvas: #090f1a;
+  --bg-surface: #0f1726;
+  --bg-surface-subtle: #162135;
+  --bg-hover: #1b2840;
 
-  --border: #263244;
-  --border-strong: #374151;
+  --blueprint-line: rgba(148, 163, 184, 0.06);
+
+  --border: #233046;
+  --border-strong: #334561;
 
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
@@ -90,8 +108,18 @@
 
   --accent: #3b82f6;
   --accent-hover: #60a5fa;
-  --accent-subtle: rgba(59, 130, 246, 0.15);
-  --accent-border: rgba(59, 130, 246, 0.35);
+  --accent-subtle: rgba(59, 130, 246, 0.16);
+  --accent-border: rgba(59, 130, 246, 0.38);
+
+  --chart-grid: #243247;
+  --chart-axis: #94a3b8;
+  --chart-tooltip-bg: #0f172a;
+  --chart-tooltip-border: #334155;
+  --chart-tooltip-text: #f1f5f9;
+  --chart-series-primary: #60a5fa;
+  --chart-series-critical: #f87171;
+  --chart-series-warning: #fb923c;
+  --chart-series-success: #4ade80;
 
   --risk-low-bg: rgba(22, 101, 52, 0.22);
   --risk-low-border: rgba(34, 197, 94, 0.35);
@@ -117,7 +145,7 @@
   --status-neutral-text: #cbd5e1;
   --status-neutral-border: #334155;
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
-  --shadow-dialog: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-dialog: 0 20px 50px rgba(0, 0, 0, 0.65);
 }

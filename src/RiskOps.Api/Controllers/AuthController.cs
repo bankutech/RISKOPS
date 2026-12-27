@@ -504,7 +504,7 @@ public sealed class AuthController : ControllerBase
     public async Task<IActionResult> ForgotPassword(
         [FromBody] ForgotPasswordRequest request,
         [FromServices] IValidator<ForgotPasswordRequest> validator,
-        [FromServices] IEmailSender emailSender,
+        [FromServices] IEmailQueue emailQueue,
         CancellationToken cancellationToken)
     {
         await validator.ValidateAndThrowAsync(request, cancellationToken);
@@ -517,10 +517,8 @@ public sealed class AuthController : ControllerBase
             var encodedToken = Uri.EscapeDataString(token);
             var encodedEmail = Uri.EscapeDataString(user.Email ?? normalizedEmail);
             var htmlBody = $"<p>Use the following token to reset your RiskOps password:</p><p><code>{System.Net.WebUtility.HtmlEncode(token)}</code></p><p>Reset query: <code>?email={encodedEmail}&amp;token={encodedToken}</code></p>";
-            await emailSender.SendEmailAsync(
-                user.Email ?? normalizedEmail,
-                "RiskOps Password Reset",
-                htmlBody,
+            await emailQueue.EnqueueAsync(
+                new QueuedEmail(user.Email ?? normalizedEmail, "RiskOps Password Reset", htmlBody),
                 cancellationToken);
             await _audit.LogAsync("Auth.PasswordResetRequested", "User", user.Id.ToString(),
                 organizationIdOverride: user.OrganizationId, userIdOverride: user.Id, userEmailOverride: user.Email,

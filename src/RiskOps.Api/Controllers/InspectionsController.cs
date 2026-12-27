@@ -66,7 +66,7 @@ public sealed class InspectionsController : ControllerBase
             t.Id, t.Name, t.InspectionType, t.Description, t.IsActive,
             usageCounts.GetValueOrDefault(t.Id),
             t.Items.OrderBy(ii => ii.SortOrder).Select(ii => new InspectionTemplateItemDto(ii.Id, ii.Category, ii.Prompt, ii.SortOrder)).ToList(),
-            t.CreatedAt, t.UpdatedAt);
+            t.CreatedAt, t.UpdatedAt, CodeAndConcurrencyHelper.EncodeRowVersion(t.RowVersion));
     }
 
     [HttpPost("templates")]
@@ -109,10 +109,10 @@ public sealed class InspectionsController : ControllerBase
             newValue: new { template.Name, template.InspectionType, itemCount = template.Items.Count },
             cancellationToken: cancellationToken);
 
-        return Ok(new InspectionTemplateDto(
+        return StatusCode(StatusCodes.Status201Created, new InspectionTemplateDto(
             template.Id, template.Name, template.InspectionType, template.Description, template.IsActive, 0,
             template.Items.OrderBy(ii => ii.SortOrder).Select(ii => new InspectionTemplateItemDto(ii.Id, ii.Category, ii.Prompt, ii.SortOrder)).ToList(),
-            template.CreatedAt, template.UpdatedAt));
+            template.CreatedAt, template.UpdatedAt, CodeAndConcurrencyHelper.EncodeRowVersion(template.RowVersion)));
     }
 
     [HttpPut("templates/{templateId:guid}")]
@@ -127,6 +127,9 @@ public sealed class InspectionsController : ControllerBase
         var template = await _db.InspectionTemplates.Include(t => t.Items)
             .FirstOrDefaultAsync(t => t.Id == templateId, cancellationToken)
             ?? throw new NotFoundException("InspectionTemplate", templateId);
+
+        if (!string.IsNullOrWhiteSpace(request.RowVersion))
+            CodeAndConcurrencyHelper.EnsureRowVersionMatches(template.RowVersion, request.RowVersion);
 
         var trimmedName = request.Name.Trim();
         if (await _db.InspectionTemplates.AnyAsync(t => t.Id != templateId && t.Name == trimmedName, cancellationToken))
@@ -162,7 +165,7 @@ public sealed class InspectionsController : ControllerBase
         return Ok(new InspectionTemplateDto(
             template.Id, template.Name, template.InspectionType, template.Description, template.IsActive, usage,
             newItems.OrderBy(ii => ii.SortOrder).Select(ii => new InspectionTemplateItemDto(ii.Id, ii.Category, ii.Prompt, ii.SortOrder)).ToList(),
-            template.CreatedAt, template.UpdatedAt));
+            template.CreatedAt, template.UpdatedAt, CodeAndConcurrencyHelper.EncodeRowVersion(template.RowVersion)));
     }
 
     [HttpDelete("templates/{templateId:guid}")]

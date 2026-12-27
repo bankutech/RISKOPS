@@ -355,6 +355,88 @@ public sealed class OverdueEscalationBackgroundService : BackgroundService
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<RiskOpsDbContext>();
+
+        // Distributed coordination for multi-instance SQL Server deployments:
+        // acquire an exclusive session-scoped application lock so only one instance executes a pass.
+        var useSqlAppLock = db.Database.ProviderName?.Contains("SqlServer", StringComparison.OrdinalIgnoreCase) == true;
+        var lockAcquired = false;
+        if (useSqlAppLock)
+        {
+            await db.Database.OpenConnectionAsync(cancellationToken);
+            lockAcquired = await TryAcquireSqlAppLockAsync(db, "RiskOps.OverdueEscalationPass", cancellationToken);
+            if (!lockAcquired)
+            {
+                _logger.LogDebug("Skipping overdue escalation pass because another instance holds the distributed lock.");
+                await db.Database.CloseConnectionAsync();
+                return 0;
+            }
+        }
+
+        try
+        {
+            return await ExecuteEscalationPassCoreAsync(scope, db, cancellationToken);
+        }
+        finally
+        {
+            if (useSqlAppLock)
+            {
+                try
+                {
+                    if (lockAcquired)
+                        await ReleaseSqlAppLockAsync(db, "RiskOps.OverdueEscalationPass", CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to release SQL Server application lock cleanly.");
+                }
+                finally
+                {
+                    await db.Database.CloseConnectionAsync();
+                }
+            }
+        }
+    }
+
+    private static async Task<bool> TryAcquireSqlAppLockAsync(RiskOpsDbContext db, string resource, CancellationToken ct)
+    {
+        var conn = db.Database.GetDbConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            DECLARE @result int;
+            EXEC @result = sp_getapplock
+                @Resource = @resource,
+                @LockMode = 'Exclusive',
+                @LockOwner = 'Session',
+                @LockTimeout = 0;
+            SELECT @result;
+            """;
+        var param = cmd.CreateParameter();
+        param.ParameterName = "@resource";
+        param.Value = resource;
+        cmd.Parameters.Add(param);
+        var resultObj = await cmd.ExecuteScalarAsync(ct);
+        var code = resultObj is int i ? i : Convert.ToInt32(resultObj);
+        return code >= 0;
+    }
+
+    private static async Task ReleaseSqlAppLockAsync(RiskOpsDbContext db, string resource, CancellationToken ct)
+    {
+        var conn = db.Database.GetDbConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            EXEC sp_releaseapplock
+                @Resource = @resource,
+                @LockOwner = 'Session';
+            """;
+        var param = cmd.CreateParameter();
+        param.ParameterName = "@resource";
+        param.Value = resource;
+        cmd.Parameters.Add(param);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private async Task<int> ExecuteEscalationPassCoreAsync(IServiceScope scope, RiskOpsDbContext db, CancellationToken cancellationToken)
+    {
         var now = DateTime.UtcNow;
 
         var policies = await db.EscalationPolicies

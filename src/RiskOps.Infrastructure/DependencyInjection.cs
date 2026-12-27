@@ -66,6 +66,9 @@ public static class DependencyInjection
         services.AddScoped<IAuditService, AuditService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IEmailSender, SmtpEmailSender>();
+        services.AddSingleton<BackgroundEmailDispatcher>();
+        services.AddSingleton<IEmailQueue>(sp => sp.GetRequiredService<BackgroundEmailDispatcher>());
+        services.AddHostedService(sp => sp.GetRequiredService<BackgroundEmailDispatcher>());
         services.AddScoped<IReportService, QuestPdfReportService>();
         services.AddScoped<DataSeeder>();
 

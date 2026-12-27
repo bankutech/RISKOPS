@@ -134,32 +134,71 @@ public sealed class AzureBlobStorageService : IFileStorageService
         var key = $"{DateTime.UtcNow:yyyy/MM}/{Guid.NewGuid():N}{extension.ToLowerInvariant()}";
         var blob = _container.GetBlobClient(key);
 
-        using var buffer = new MemoryStream();
-        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var chunk = ArrayPool<byte>.Shared.Rent(81920);
+        var (tempPath, hash) = await CopyToTempFileWithSha256Async(content, cancellationToken);
         try
         {
-            int read;
-            while ((read = await content.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken)) > 0)
+            await using var uploadStream = new FileStream(
+                tempPath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                81920,
+                FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+
+            await blob.UploadAsync(uploadStream, new BlobUploadOptions
             {
-                hasher.AppendData(chunk, 0, read);
-                buffer.Write(chunk, 0, read);
+                HttpHeaders = new BlobHttpHeaders { ContentType = contentType }
+            }, cancellationToken);
+
+            return new StoredFileResult(key, hash, ProviderType);
+        }
+        catch
+        {
+            TryDeleteTempFile(tempPath);
+            throw;
+        }
+    }
+
+    public static async Task<(string TempPath, string Sha256Hash)> CopyToTempFileWithSha256Async(
+        Stream content,
+        CancellationToken cancellationToken)
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"riskops-upload-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using var sha = SHA256.Create();
+            await using (var fs = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                81920,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var cs = new CryptoStream(fs, sha, CryptoStreamMode.Write, leaveOpen: true))
+            {
+                await content.CopyToAsync(cs, 81920, cancellationToken);
+                await cs.FlushFinalBlockAsync(cancellationToken);
             }
+
+            return (tempPath, Convert.ToHexStringLower(sha.Hash ?? []));
         }
-        finally
+        catch
         {
-            ArrayPool<byte>.Shared.Return(chunk);
+            TryDeleteTempFile(tempPath);
+            throw;
         }
+    }
 
-        var hash = Convert.ToHexStringLower(hasher.GetHashAndReset());
-        buffer.Position = 0;
-
-        await blob.UploadAsync(buffer, new BlobUploadOptions
+    private static void TryDeleteTempFile(string path)
+    {
+        try
         {
-            HttpHeaders = new BlobHttpHeaders { ContentType = contentType }
-        }, cancellationToken);
-
-        return new StoredFileResult(key, hash, ProviderType);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Best-effort temp cleanup
+        }
     }
 
     public async Task<Stream?> OpenReadAsync(string storedFileKey, CancellationToken cancellationToken = default)

@@ -7,6 +7,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
 import { LoadingState } from './components/UiPrimitives';
 import type { RoleName } from './types/api';
+import { Planner } from './pages/Planner';
 import { LoginPage } from './pages/LoginPage';
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
@@ -74,6 +75,7 @@ export function App() {
           <AuthProvider>
             <BrowserRouter>
               <Routes>
+                <Route path="/planner" element={<Planner />} />
                 <Route path="/login" element={<PublicLoginRoute />} />
                 <Route path="/" element={<ProtectedRoute><OverviewPage /></ProtectedRoute>} />
                 <Route path="/facilities" element={<ProtectedRoute><FacilitiesPage /></ProtectedRoute>} />

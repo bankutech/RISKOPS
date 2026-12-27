@@ -163,6 +163,33 @@ export function RisksPage() {
         </div>
       )}
 
+      {data && (
+        <div className="kpi-grid" style={{ marginBottom: 14 }}>
+          <div className="kpi-card">
+            <span className="kpi-label">Matching Findings</span>
+            <span className="kpi-value">{data.totalCount}</span>
+            <span className="kpi-meta">Across active filter scope</span>
+          </div>
+          <div className="kpi-card crit">
+            <span className="kpi-label">Critical (Page)</span>
+            <span className="kpi-value" style={{ color: data.items.some((r) => r.currentLevel === 'Critical') ? 'var(--risk-crit-text)' : undefined }}>
+              {data.items.filter((r) => r.currentLevel === 'Critical').length}
+            </span>
+            <span className="kpi-meta">Immediate containment band</span>
+          </div>
+          <div className="kpi-card high">
+            <span className="kpi-label">High (Page)</span>
+            <span className="kpi-value">{data.items.filter((r) => r.currentLevel === 'High').length}</span>
+            <span className="kpi-meta">Prioritized engineering SLA</span>
+          </div>
+          <div className="kpi-card ok">
+            <span className="kpi-label">Open CAPA Links</span>
+            <span className="kpi-value">{data.items.reduce((sum, r) => sum + r.openActionsCount, 0)}</span>
+            <span className="kpi-meta">Active actions on visible page</span>
+          </div>
+        </div>
+      )}
+
       <div className="panel">
         <div className="toolbar">
           <div className="toolbar-group">
