@@ -1038,7 +1038,11 @@ describe('RiskOps UI Components & Auth Visibility', () => {
       await user.click(saveButtons[0]);
 
       expect(await screen.findByText(/Offline queue \(1 pending\)/)).toBeInTheDocument();
-      const stored = JSON.parse(localStorage.getItem('riskops.offline.inspection.ins-offline-1') ?? '[]');
+      const offlineKey = Object.keys(localStorage).find(
+        (k) => k.startsWith('riskops.offline.inspection.') && k.endsWith('.ins-offline-1'),
+      );
+      expect(offlineKey).toBeTruthy();
+      const stored = JSON.parse(localStorage.getItem(offlineKey!) ?? '[]');
       expect(stored).toHaveLength(1);
       expect(stored[0].itemId).toBe('item-1');
 

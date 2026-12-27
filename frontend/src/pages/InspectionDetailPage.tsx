@@ -2,8 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, Plus } from 'lucide-react';
-import { apiRequest } from '../api/client';
-import { downloadAuthorizedFile } from '../api/client';
+import { apiRequest, ApiError, downloadAuthorizedFile } from '../api/client';
+import {
+  readOfflineQueueAsync,
+  writeOfflineQueueAsync,
+  type QueuedChecklistUpdate,
+} from '../utils/offlineQueue';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { AttachmentPanel, ErrorBanner, LoadingState, ModalDialog } from '../components/UiPrimitives';
@@ -13,48 +17,10 @@ import { formatDate, formatDateTime, formatEnum, inspectionBadgeClass, riskBadge
 const RESPONSES: InspectionItemResponse[] = ['Pending', 'Pass', 'Fail', 'ObservationNeeded', 'NotApplicable'];
 const CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
 
-interface QueuedChecklistUpdate {
-  itemId: string;
-  assetId: string | null;
-  category: RiskCategory;
-  prompt: string;
-  response: InspectionItemResponse;
-  observationNotes: string;
-  sortOrder: number;
-  queuedAt: string;
-}
-
-function offlineQueueKey(inspectionId: string): string {
-  return `riskops.offline.inspection.${inspectionId}`;
-}
-
-function readOfflineQueue(inspectionId?: string): QueuedChecklistUpdate[] {
-  if (!inspectionId) return [];
-  try {
-    const raw = localStorage.getItem(offlineQueueKey(inspectionId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeOfflineQueue(inspectionId: string, queue: QueuedChecklistUpdate[]): void {
-  try {
-    if (queue.length === 0) {
-      localStorage.removeItem(offlineQueueKey(inspectionId));
-    } else {
-      localStorage.setItem(offlineQueueKey(inspectionId), JSON.stringify(queue));
-    }
-  } catch {
-    // Ignore storage quota or restricted-environment errors
-  }
-}
-
 export function InspectionDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { hasRole } = useAuth();
+  const { user, hasRole } = useAuth();
+  const scopeKey = user ? `${user.organizationId}.${user.id}` : 'anon';
   const { notify } = useToast();
   const qc = useQueryClient();
   const canEdit = hasRole('Administrator', 'RiskEngineer');
@@ -66,12 +32,18 @@ export function InspectionDetailPage() {
 
   const [newItem, setNewItem] = useState({ category: 'FireProtection' as RiskCategory, prompt: '', response: 'Pending' as InspectionItemResponse, observationNotes: '' });
   const [findingForm, setFindingForm] = useState({ title: '', description: '', likelihood: 3, severity: 4, assessmentRationale: '', recommendedAction: '' });
-  const [offlineQueue, setOfflineQueue] = useState<QueuedChecklistUpdate[]>(() => readOfflineQueue(id));
+  const [offlineQueue, setOfflineQueue] = useState<QueuedChecklistUpdate[]>([]);
   const [syncingQueue, setSyncingQueue] = useState(false);
 
   useEffect(() => {
-    setOfflineQueue(readOfflineQueue(id));
-  }, [id]);
+    let active = true;
+    void readOfflineQueueAsync(id, scopeKey).then((items) => {
+      if (active) setOfflineQueue(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [id, scopeKey]);
 
   const hasUnsavedWork = reviewModal !== null || itemModal || findingItem !== null;
   useEffect(() => {
@@ -124,7 +96,7 @@ export function InspectionDetailPage() {
     };
     setOfflineQueue((prev) => {
       const next = [...prev.filter((q) => q.itemId !== item.id), entry];
-      writeOfflineQueue(id, next);
+      void writeOfflineQueueAsync(id, next, scopeKey);
       return next;
     });
     notify('Offline: checklist change queued locally.', 'info');
@@ -132,7 +104,7 @@ export function InspectionDetailPage() {
 
   const flushOfflineQueue = async () => {
     if (!id || syncingQueue) return;
-    const current = readOfflineQueue(id);
+    const current = await readOfflineQueueAsync(id, scopeKey);
     if (current.length === 0) return;
 
     setSyncingQueue(true);
@@ -155,11 +127,18 @@ export function InspectionDetailPage() {
           });
           syncedCount += 1;
           remaining.shift();
-        } catch {
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 409) {
+            remaining[0] = {
+              ...entry,
+              status: 'conflict',
+              conflictMessage: err.message || 'Server version changed. Review and retry or discard.',
+            };
+          }
           break;
         }
       }
-      writeOfflineQueue(id, remaining);
+      await writeOfflineQueueAsync(id, remaining, scopeKey);
       setOfflineQueue(remaining);
       if (syncedCount > 0) {
         notify(`Synced ${syncedCount} offline checklist update(s).`, 'success');
@@ -176,7 +155,7 @@ export function InspectionDetailPage() {
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [id]);
+  }, [id, scopeKey]);
 
   const updateItem = useMutation({
     mutationFn: async ({ item, response, notes }: { item: InspectionItemDto; response: InspectionItemResponse; notes: string }) => {

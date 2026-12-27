@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { purgeOfflineQueuesForLogoutAsync } from '../utils/offlineQueue';
 import {
   apiRequest,
   refreshAccessToken,
@@ -95,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setAccessToken(null);
       setUser(null);
+      void purgeOfflineQueuesForLogoutAsync();
     }
   }, []);
 

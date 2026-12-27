@@ -66,19 +66,29 @@ function createId(): string {
 function isValidPlannerItem(x: unknown): x is PlannerItem {
   if (!x || typeof x !== 'object') return false;
   const r = x as Record<string, unknown>;
+  const validBand = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5;
+  const validOptBand = (v: unknown) => v === undefined || v === null || validBand(v);
+  const validOptDate = (v: unknown) =>
+    v === undefined || v === null || (typeof v === 'string' && (v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v)));
   return (
     typeof r.id === 'string' &&
+    r.id.trim().length > 0 &&
     typeof r.risk === 'string' &&
+    r.risk.trim().length > 0 &&
+    r.risk.length <= 240 &&
     typeof r.action === 'string' &&
-    typeof r.likelihood === 'number' &&
-    r.likelihood >= 1 &&
-    r.likelihood <= 5 &&
-    typeof r.impact === 'number' &&
-    r.impact >= 1 &&
-    r.impact <= 5 &&
+    r.action.trim().length > 0 &&
+    r.action.length <= 400 &&
+    validBand(r.likelihood) &&
+    validBand(r.impact) &&
+    validOptBand(r.residualLikelihood) &&
+    validOptBand(r.residualImpact) &&
+    (r.owner === undefined || r.owner === null || (typeof r.owner === 'string' && r.owner.length <= 120)) &&
+    validOptDate(r.dueDate) &&
     typeof r.cost === 'number' &&
     Number.isFinite(r.cost) &&
     r.cost >= 0 &&
+    r.cost <= 100_000_000 &&
     typeof r.done === 'boolean'
   );
 }
@@ -298,7 +308,7 @@ export function Planner() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
     } catch {
-      // ignore storage errors
+      setFormError('Could not save plan to browser storage (quota exceeded or storage blocked). Export JSON backup to keep your changes.');
     }
   }, [items]);
 
@@ -378,6 +388,9 @@ export function Planner() {
 
   function loadPreset(key: PresetPackKey) {
     const pack = PRESET_PACKS[key];
+    if (items.length > 0 && !window.confirm(`Replace your current ${items.length} risk item(s) with the "${pack.label}" preset pack?`)) {
+      return;
+    }
     setItems(pack.items.map((item) => ({ ...item, id: createId() })));
     setMatrixFilter(null);
     setEditingId(null);
@@ -475,6 +488,10 @@ export function Planner() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (file.size > 1_048_576) {
+      setFormError('Backup file exceeds the 1 MB maximum size.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -484,15 +501,34 @@ export function Planner() {
           setFormError('Invalid backup JSON: expected an array of risk items.');
           return;
         }
-        const valid = list.filter(isValidPlannerItem);
-        if (valid.length === 0) {
-          setFormError('No valid risk entries found in the selected JSON file.');
+        if (list.length === 0) {
+          setFormError('Backup JSON contains no risk items.');
           return;
         }
-        setItems(valid);
+        if (list.length > 500) {
+          setFormError('Backup JSON exceeds the 500-item limit.');
+          return;
+        }
+        const seenIds = new Set<string>();
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          if (!isValidPlannerItem(entry)) {
+            setFormError(`Import rejected: row ${i + 1} has invalid fields (check integer 1–5 scores, dates, and text lengths).`);
+            return;
+          }
+          if (seenIds.has(entry.id)) {
+            setFormError(`Import rejected: duplicate item ID "${entry.id}" at row ${i + 1}.`);
+            return;
+          }
+          seenIds.add(entry.id);
+        }
+        if (items.length > 0 && !window.confirm(`Replace your current ${items.length} risk item(s) with ${list.length} imported item(s)?`)) {
+          return;
+        }
+        setItems(list as PlannerItem[]);
         setMatrixFilter(null);
         setFormError(null);
-        setNotice(`Restored ${valid.length} risk item(s) from JSON backup.`);
+        setNotice(`Restored ${list.length} risk item(s) from JSON backup.`);
       } catch {
         setFormError('Could not parse JSON backup file.');
       }

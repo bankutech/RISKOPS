@@ -6,7 +6,7 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/ToastContext';
 import { AttachmentPanel, ErrorBanner, LoadingState, ModalDialog } from '../components/UiPrimitives';
-import type { ActionPriority, AssessmentType, CorrectiveActionDetailDto, CorrectiveActionSummaryDto, PagedResult, RiskCategory, RiskFindingDetailDto, RiskFindingStatus, UserDto } from '../types/api';
+import type { ActionPriority, AssessmentType, AssignableUserDto, CorrectiveActionDetailDto, CorrectiveActionSummaryDto, PagedResult, RiskCategory, RiskFindingDetailDto, RiskFindingStatus } from '../types/api';
 import { actionBadgeClass, findingBadgeClass, formatDate, formatDateTime, formatEnum, riskBadgeClass } from '../utils/format';
 
 const RISK_CATEGORIES: RiskCategory[] = ['FireProtection', 'ElectricalHazard', 'ProcessSafety', 'NaturalHazard', 'WaterDamage', 'StructuralIntegrity', 'StorageHazard', 'EmergencyPreparedness', 'HumanElement', 'EquipmentBreakdown'];
@@ -55,8 +55,8 @@ export function RiskDetailPage() {
   });
 
   const { data: users } = useQuery({
-    queryKey: ['org-users'],
-    queryFn: () => apiRequest<UserDto[]>('/api/v1/admin/users'),
+    queryKey: ['assignable-users'],
+    queryFn: () => apiRequest<AssignableUserDto[]>('/api/v1/users/assignable'),
     enabled: canCreateAction,
   });
 
@@ -407,7 +407,7 @@ export function RiskDetailPage() {
             <label htmlFor="act-owner">Assign To (optional)</label>
             <select id="act-owner" value={actForm.assignedToUserId} onChange={(e) => setActForm({ ...actForm, assignedToUserId: e.target.value })}>
               <option value="">Leave Open / Unassigned</option>
-              {users?.filter((u) => u.isActive).map((u) => <option key={u.id} value={u.id}>{u.fullName} ({u.roles.join(', ')})</option>)}
+              {users?.map((u) => <option key={u.id} value={u.id}>{u.fullName} ({u.roles.join(', ')})</option>)}
             </select>
           </div>
           <div className="field full">

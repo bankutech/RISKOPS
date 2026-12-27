@@ -96,7 +96,7 @@ export function CommandPalette() {
       .then(([facs, assets, insps, risks, actions, impairments]) => {
         if (controller.signal.aborted) return;
         const collected: PaletteItem[] = [];
-        if (facs.status === 'fulfilled') {
+        if (facs.status === 'fulfilled' && Array.isArray(facs.value?.items)) {
           for (const f of facs.value.items) {
             collected.push({ id: `f-${f.id}`, group: 'Facilities', label: f.name, meta: `${f.code} · ${f.city}`, to: `/facilities/${f.id}` });
           }

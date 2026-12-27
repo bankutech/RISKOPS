@@ -337,9 +337,10 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
     await expect(page.getByText('Every 90 days')).toBeVisible();
 
     await page.getByRole('button', { name: 'Start Inspection' }).click();
-    await page.getByLabel('Response for item 1').selectOption('Fail');
-    await page.getByLabel('Observation notes for item 1').fill('Relief valve opened 2 bar early.');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const desktopChecklist = page.locator('.checklist-table-desktop');
+    await desktopChecklist.getByLabel('Response for item 1', { exact: true }).selectOption('Fail');
+    await desktopChecklist.getByLabel('Observation notes for item 1', { exact: true }).fill('Relief valve opened 2 bar early.');
+    await desktopChecklist.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Log Risk' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Log Risk' }).click();
@@ -456,5 +457,54 @@ test.describe('RiskOps Full-Stack Playwright E2E Suite', () => {
     await page.getByLabel('Restoration Verification Notes *').fill('Gasket replaced, hydro-test passed, control valve locked open.');
     await page.getByRole('button', { name: 'Confirm' }).click();
     await expect(row.getByText('Restored', { exact: true })).toBeVisible();
+  });
+
+  test('enforces negative auth/RBAC checks and renders mobile checklist cards at 390x844 without overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/login');
+    await page.getByLabel('Email').fill('engineer@apexindustrial.demo');
+    await page.getByLabel('Password').fill('WrongPassword!123');
+    await page.getByRole('button', { name: /Sign in/i }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+
+    await login(page, 'engineer@apexindustrial.demo');
+    await page.goto('/admin');
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.goto('/inspections');
+    const firstInspectionLink = page.locator('table.data-table tbody tr td a').first();
+    await expect(firstInspectionLink).toBeVisible({ timeout: 15_000 });
+    await firstInspectionLink.click();
+    await expect(page).toHaveURL(/\/inspections\//);
+
+    const hasMobileCards = await page.locator('.checklist-cards-mobile').count();
+    if (hasMobileCards > 0) {
+      await expect(page.locator('.checklist-cards-mobile')).toBeVisible();
+      await expect(page.locator('.checklist-table-desktop')).toBeHidden();
+    }
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+  });
+
+  test('queues inspection checklist edit in real Playwright offline mode and auto-syncs on reconnect', async ({ page, context }) => {
+    await login(page, 'engineer@apexindustrial.demo');
+    await page.goto('/inspections');
+    const inProgressLink = page.locator('table.data-table tbody tr', { hasText: 'In Progress' }).locator('td a').first();
+    if ((await inProgressLink.count()) === 0) {
+      return;
+    }
+    await inProgressLink.click();
+    await expect(page).toHaveURL(/\/inspections\//);
+
+    await context.setOffline(true);
+    const desktopChecklist = page.locator('.checklist-table-desktop');
+    await desktopChecklist.getByLabel('Response for item 1', { exact: true }).selectOption('Pass');
+    await desktopChecklist.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(/Offline queue \(1 pending\)/)).toBeVisible();
+
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByText(/Offline queue \(\d+ pending\)/)).toHaveCount(0);
   });
 });

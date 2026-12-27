@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 const e2ePassword = process.env.E2E_DEMO_PASSWORD || 'E2eOnly!RiskOps2026#';
 const pwChannel = process.env.PW_CHANNEL !== undefined ? (process.env.PW_CHANNEL || undefined) : 'msedge';
+const webPort = process.env.E2E_WEB_PORT || '5173';
 
 export default defineConfig({
   testDir: './e2e',
@@ -10,9 +11,9 @@ export default defineConfig({
   retries: 0,
   timeout: 45_000,
   expect: { timeout: 10_000 },
-  reporter: [['list']],
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: `http://localhost:${webPort}`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     acceptDownloads: true,
@@ -35,8 +36,8 @@ export default defineConfig({
       },
     },
     {
-      command: 'npm run dev',
-      url: 'http://localhost:5173',
+      command: `npm run dev -- --port ${webPort}`,
+      url: `http://localhost:${webPort}`,
       reuseExistingServer: false,
       timeout: 60_000,
     },
