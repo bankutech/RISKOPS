@@ -1,0 +1,139 @@
+<svg role="img" aria-label="RiskOps workflow flowchart" width="622pt" height="1022pt"
+ viewBox="0.00 0.00 621.90 1021.87" xmlns="http://www.w3.org/2000/svg" >
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(17.28 1004.59)">
+<title>G</title>
+<polygon fill="#f3f6f9" stroke="transparent" points="-17.28,17.28 -17.28,-1004.59 604.62,-1004.59 604.62,17.28 -17.28,17.28"/>
+<text text-anchor="middle" x="293.67" y="-963.31" font-family="Arial" font-size="25.00" fill="#162f44">RiskOps — Workflow flowchart</text>
+
+<g id="node1" class="node">
+<title>A</title>
+<ellipse fill="#dff3e8" stroke="#2d7554" stroke-width="2" cx="163.34" cy="-923.73" rx="163.18" ry="27.65"/>
+<text text-anchor="middle" x="163.34" y="-918.43" font-family="Arial" font-size="21.00" fill="#152f43">Start risk assessment</text>
+</g>
+
+<g id="node2" class="node">
+<title>B</title>
+<path fill="#ffffff" stroke="#46758e" stroke-width="2" d="M278.84,-859.15C278.84,-859.15 47.84,-859.15 47.84,-859.15 41.84,-859.15 35.84,-853.15 35.84,-847.15 35.84,-847.15 35.84,-809.15 35.84,-809.15 35.84,-803.15 41.84,-797.15 47.84,-797.15 47.84,-797.15 278.84,-797.15 278.84,-797.15 284.84,-797.15 290.84,-803.15 290.84,-809.15 290.84,-809.15 290.84,-847.15 290.84,-847.15 290.84,-853.15 284.84,-859.15 278.84,-859.15"/>
+<text text-anchor="middle" x="163.34" y="-834.35" font-family="Arial" font-size="21.00" fill="#152f43">Load scoring thresholds</text>
+<text text-anchor="middle" x="163.34" y="-811.35" font-family="Arial" font-size="21.00" fill="#152f43">and factors</text>
+</g>
+
+<g id="edge1" class="edge">
+<title>A&#45;&gt;B</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M163.34,-895.92C163.34,-887.69 163.34,-878.44 163.34,-869.52"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="166.84,-869.26 163.34,-859.26 159.84,-869.26 166.84,-869.26"/>
+</g>
+
+<g id="node3" class="node">
+<title>C</title>
+<polygon fill="#fff1cf" stroke="#a26a11" stroke-width="2" points="163.34,-760.15 12.34,-675.15 163.34,-590.15 314.34,-675.15 163.34,-760.15"/>
+<text text-anchor="middle" x="163.34" y="-692.85" font-family="Arial" font-size="21.00" fill="#152f43">Scoring</text>
+<text text-anchor="middle" x="163.34" y="-669.85" font-family="Arial" font-size="21.00" fill="#152f43">configuration</text>
+<text text-anchor="middle" x="163.34" y="-646.85" font-family="Arial" font-size="21.00" fill="#152f43">valid?</text>
+</g>
+
+<g id="edge2" class="edge">
+<title>B&#45;&gt;C</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M163.34,-796.96C163.34,-788.98 163.34,-779.92 163.34,-770.44"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="166.84,-770.43 163.34,-760.44 159.84,-770.44 166.84,-770.43"/>
+</g>
+
+<g id="node4" class="node">
+<title>D</title>
+<path fill="#ffffff" stroke="#46758e" stroke-width="2" d="M243.84,-340.65C243.84,-340.65 28.84,-340.65 28.84,-340.65 22.84,-340.65 16.84,-334.65 16.84,-328.65 16.84,-328.65 16.84,-313.65 16.84,-313.65 16.84,-307.65 22.84,-301.65 28.84,-301.65 28.84,-301.65 243.84,-301.65 243.84,-301.65 249.84,-301.65 255.84,-307.65 255.84,-313.65 255.84,-313.65 255.84,-328.65 255.84,-328.65 255.84,-334.65 249.84,-340.65 243.84,-340.65"/>
+<text text-anchor="middle" x="136.34" y="-315.85" font-family="Arial" font-size="21.00" fill="#152f43">Return validation error</text>
+</g>
+
+<g id="edge3" class="edge">
+<title>C&#45;&gt;D</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M157.04,-593.36C154.58,-561.86 152.34,-533.15 152.34,-533.15 152.34,-533.15 142.93,-409.03 138.54,-351.19"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="142.01,-350.59 137.76,-340.88 135.03,-351.12 142.01,-350.59"/>
+<text text-anchor="middle" x="164.84" y="-466.45" font-family="Arial" font-size="19.00" fill="#244a64">No</text>
+</g>
+
+<g id="node5" class="node">
+<title>E</title>
+<polygon fill="#fff1cf" stroke="#a26a11" stroke-width="2" points="390.34,-533.15 193.34,-471.15 390.34,-409.15 587.34,-471.15 390.34,-533.15"/>
+<text text-anchor="middle" x="390.34" y="-477.35" font-family="Arial" font-size="21.00" fill="#152f43">Likelihood and</text>
+<text text-anchor="middle" x="390.34" y="-454.35" font-family="Arial" font-size="21.00" fill="#152f43">severity in range?</text>
+</g>
+
+<g id="edge4" class="edge">
+<title>C&#45;&gt;E</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M221.21,-622.66C255.16,-592.45 297.93,-554.39 331.97,-524.1"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="334.39,-526.63 339.53,-517.37 329.74,-521.4 334.39,-526.63"/>
+<text text-anchor="middle" x="313.34" y="-556.95" font-family="Arial" font-size="19.00" fill="#244a64">Yes</text>
+</g>
+
+<g id="node10" class="node">
+<title>J</title>
+<ellipse fill="#dff3e8" stroke="#2d7554" stroke-width="2" cx="136.34" cy="-222.15" rx="101.65" ry="27.65"/>
+<text text-anchor="middle" x="136.34" y="-216.85" font-family="Arial" font-size="21.00" fill="#152f43">End request</text>
+</g>
+
+<g id="edge10" class="edge">
+<title>D&#45;&gt;J</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M136.34,-301.45C136.34,-289.78 136.34,-274.36 136.34,-260.28"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="139.84,-259.87 136.34,-249.87 132.84,-259.87 139.84,-259.87"/>
+</g>
+
+<g id="edge5" class="edge">
+<title>E&#45;&gt;D</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M322.27,-430.49C276.02,-403.54 216.36,-368.78 177.27,-346"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="178.68,-342.77 168.28,-340.76 175.16,-348.82 178.68,-342.77"/>
+<text text-anchor="middle" x="260.84" y="-375.95" font-family="Arial" font-size="19.00" fill="#244a64">No</text>
+</g>
+
+<g id="node6" class="node">
+<title>F</title>
+<path fill="#ffffff" stroke="#46758e" stroke-width="2" d="M506.34,-352.15C506.34,-352.15 300.34,-352.15 300.34,-352.15 294.34,-352.15 288.34,-346.15 288.34,-340.15 288.34,-340.15 288.34,-302.15 288.34,-302.15 288.34,-296.15 294.34,-290.15 300.34,-290.15 300.34,-290.15 506.34,-290.15 506.34,-290.15 512.34,-290.15 518.34,-296.15 518.34,-302.15 518.34,-302.15 518.34,-340.15 518.34,-340.15 518.34,-346.15 512.34,-352.15 506.34,-352.15"/>
+<text text-anchor="middle" x="403.34" y="-327.35" font-family="Arial" font-size="21.00" fill="#152f43">Calculate relative risk</text>
+<text text-anchor="middle" x="403.34" y="-304.35" font-family="Arial" font-size="21.00" fill="#152f43">score</text>
+</g>
+
+<g id="edge6" class="edge">
+<title>E&#45;&gt;F</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M395.59,-410.38C397,-394.37 398.49,-377.44 399.78,-362.74"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="403.29,-362.73 400.68,-352.47 396.32,-362.12 403.29,-362.73"/>
+<text text-anchor="middle" x="415.34" y="-375.95" font-family="Arial" font-size="19.00" fill="#244a64">Yes</text>
+</g>
+
+<g id="node7" class="node">
+<title>G</title>
+<path fill="#ffffff" stroke="#46758e" stroke-width="2" d="M507.34,-253.15C507.34,-253.15 299.34,-253.15 299.34,-253.15 293.34,-253.15 287.34,-247.15 287.34,-241.15 287.34,-241.15 287.34,-203.15 287.34,-203.15 287.34,-197.15 293.34,-191.15 299.34,-191.15 299.34,-191.15 507.34,-191.15 507.34,-191.15 513.34,-191.15 519.34,-197.15 519.34,-203.15 519.34,-203.15 519.34,-241.15 519.34,-241.15 519.34,-247.15 513.34,-253.15 507.34,-253.15"/>
+<text text-anchor="middle" x="403.34" y="-228.35" font-family="Arial" font-size="21.00" fill="#152f43">Classify risk level and</text>
+<text text-anchor="middle" x="403.34" y="-205.35" font-family="Arial" font-size="21.00" fill="#152f43">recommended SLA</text>
+</g>
+
+<g id="edge7" class="edge">
+<title>F&#45;&gt;G</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M403.34,-289.99C403.34,-281.6 403.34,-272.35 403.34,-263.47"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="406.84,-263.3 403.34,-253.3 399.84,-263.3 406.84,-263.3"/>
+</g>
+
+<g id="node8" class="node">
+<title>H</title>
+<path fill="#ffffff" stroke="#46758e" stroke-width="2" d="M516.34,-154.15C516.34,-154.15 290.34,-154.15 290.34,-154.15 284.34,-154.15 278.34,-148.15 278.34,-142.15 278.34,-142.15 278.34,-104.15 278.34,-104.15 278.34,-98.15 284.34,-92.15 290.34,-92.15 290.34,-92.15 516.34,-92.15 516.34,-92.15 522.34,-92.15 528.34,-98.15 528.34,-104.15 528.34,-104.15 528.34,-142.15 528.34,-142.15 528.34,-148.15 522.34,-154.15 516.34,-154.15"/>
+<text text-anchor="middle" x="403.34" y="-129.35" font-family="Arial" font-size="21.00" fill="#152f43">Return explanation and</text>
+<text text-anchor="middle" x="403.34" y="-106.35" font-family="Arial" font-size="21.00" fill="#152f43">configuration version</text>
+</g>
+
+<g id="edge8" class="edge">
+<title>G&#45;&gt;H</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M403.34,-190.99C403.34,-182.6 403.34,-173.35 403.34,-164.47"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="406.84,-164.3 403.34,-154.3 399.84,-164.3 406.84,-164.3"/>
+</g>
+
+<g id="node9" class="node">
+<title>I</title>
+<ellipse fill="#dff3e8" stroke="#2d7554" stroke-width="2" cx="403.34" cy="-27.58" rx="153.38" ry="27.65"/>
+<text text-anchor="middle" x="403.34" y="-22.28" font-family="Arial" font-size="21.00" fill="#152f43">Review assessment</text>
+</g>
+
+<g id="edge9" class="edge">
+<title>H&#45;&gt;I</title>
+<path fill="none" stroke="#386781" stroke-width="2" d="M403.34,-92.03C403.34,-83.51 403.34,-74.13 403.34,-65.27"/>
+<polygon fill="#386781" stroke="#386781" stroke-width="2" points="406.84,-65.17 403.34,-55.17 399.84,-65.17 406.84,-65.17"/>
+</g>
+</g>
+</svg>

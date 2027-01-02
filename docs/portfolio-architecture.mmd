@@ -1,0 +1,11 @@
+flowchart TD
+    A([Start risk assessment]) --> B["Load scoring thresholds and factors"]
+    B --> C{"Scoring configuration valid?"}
+    C -->|No| D["Return validation error"]
+    C -->|Yes| E{"Likelihood and severity in range?"}
+    E -->|No| D
+    E -->|Yes| F["Calculate relative risk score"]
+    F --> G["Classify risk level and recommended SLA"]
+    G --> H["Return explanation and configuration version"]
+    H --> I([Review assessment])
+    D --> J([End request])

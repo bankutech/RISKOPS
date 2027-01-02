@@ -24,18 +24,9 @@ Risk observations often live in separate inspection sheets, asset lists and emai
 
 ### System Architecture
 
-```mermaid
-flowchart TD
-    N0["React risk review workspace" ]
-    N1["ASP.NET Core API controllers" ]
-    N2["Application validation and workflow" ]
-    N3["Domain scoring and state machines" ]
-    N4["EF Core persistence and reports" ]
-    N0 --> N1
-    N1 --> N2
-    N2 --> N3
-    N3 --> N4
-```
+![Source-derived RiskOps workflow](docs/portfolio-architecture.svg)
+
+[Mermaid source](docs/portfolio-architecture.mmd)
 
 ### Engineering decisions
 
