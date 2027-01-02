@@ -2,50 +2,49 @@
 
 ![.NET](https://img.shields.io/badge/.NET-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react&logoColor=white)
 
-## Overview
+**A property-risk and loss-prevention workspace that turns facility inspections, relative risk scoring, corrective actions and permit records into a connected engineering review.**
 
-A property-risk analysis and loss-prevention portfolio project combining a .NET backend, relational data and React interfaces.
+### Problem and approach
 
-## Key components
+Risk observations often live in separate inspection sheets, asset lists and email threads. RiskOps models how those observations become structured risk records and follow-up actions without treating a risk score as an insurance-loss prediction. It organizes facilities, assets, inspections and impairments in one React workspace backed by layered .NET application code.
 
-- Domain, application, infrastructure and API projects separated in .NET.
-- Frontend, integration-test and unit-test projects, and risk-workflow documentation.
+### Product walkthrough
 
-## Project structure and technical reference
+![Interface screenshot](docs/screenshots/overview.png)
 
-- [`frontend/package.json`](frontend/package.json)
-- [`src/RiskOps.Api/RiskOps.Api.csproj`](src/RiskOps.Api/RiskOps.Api.csproj)
-- [`src/RiskOps.Application/RiskOps.Application.csproj`](src/RiskOps.Application/RiskOps.Application.csproj)
-- [`src/RiskOps.Domain/RiskOps.Domain.csproj`](src/RiskOps.Domain/RiskOps.Domain.csproj)
-- [`src/RiskOps.Infrastructure/RiskOps.Infrastructure.csproj`](src/RiskOps.Infrastructure/RiskOps.Infrastructure.csproj)
-- [`tests/RiskOps.E2eHost/RiskOps.E2eHost.csproj`](tests/RiskOps.E2eHost/RiskOps.E2eHost.csproj)
-- [`docs/api-contracts.md`](docs/api-contracts.md)
-- [`docs/architecture.md`](docs/architecture.md)
-- [`docs/database.md`](docs/database.md)
-- [`docs/testing.md`](docs/testing.md)
-- [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md)
-- [`docs/SECURITY.md`](docs/SECURITY.md)
+- **Facility and asset context.** The user guide describes searchable facility and asset tables with filter, sort and pagination state. Facility and asset entities provide the context for later observations.
 
-## Local development
+- **Inspection workflow.** Inspection controllers and domain workflow code represent checklist-driven review. Inspection findings can be connected with risk and action records rather than left as isolated text.
 
-Use a development environment and review the repository's configuration templates before running the application. Configure only your own local values; never commit credentials or use production records.
+- **Explainable scoring.** The domain engine calculates a relative 5×5 likelihood/severity score and returns a level, recommended SLA, configuration version and explanation. The score supports ordering observations, not prediction of monetary losses.
 
-```bash
-dotnet build RiskOps.sln
+- **Corrective action management.** Separate action controllers and state machines represent the progress of remediation records, giving risks a follow-up workflow rather than only a dashboard status.
+
+- **Impairments and review evidence.** Impairment workflows, audit logs, reports and analytics support an evidence-oriented review, with separate navigation based on the user guide.
+
+### System Architecture
+
+```mermaid
+flowchart TD
+    N0["React risk review workspace" ]
+    N1["ASP.NET Core API controllers" ]
+    N2["Application validation and workflow" ]
+    N3["Domain scoring and state machines" ]
+    N4["EF Core persistence and reports" ]
+    N0 --> N1
+    N1 --> N2
+    N2 --> N3
+    N3 --> N4
 ```
 
-```bash
-cd frontend
-npm install
-npm run dev
-```
+### Engineering decisions
 
-## Validation commands
+Domain entities and deterministic scoring sit outside the API layer, keeping risk logic separate from HTTP presentation and persistence. The scoring result stores explanatory context and configuration version, enabling a review of why a risk was categorized as it was. The infrastructure layer contains persistence and reporting concerns; the user guide and screenshot evidence demonstrate the intended product interface.
 
-The following scripts are declared in the project manifests; this documentation review did not execute them or establish passing results.
+### Evidence and project references
 
-- `frontend/package.json`: `build`, `typecheck`, `test`
+[Risk scoring engine](src/RiskOps.Domain/Services/RiskScoringEngine.cs) · [Architecture](docs/architecture.md) · [User guide](docs/USER_GUIDE.md) · [Database](docs/database.md) · [Testing](docs/testing.md). Additional interface views: [Risk detail](docs/screenshots/risk-detail.png), [Inspections](docs/screenshots/inspections.png), [Scoring preview](docs/screenshots/scoring-preview.png).
 
-## Scope and limitations
+### Scope and next steps
 
-An independent educational workbench, not an insurer's product, underwriting decision or formal engineering assessment.
+Relative risk scoring is a prioritization aid, not a loss estimate, inspection certification or underwriting decision. Production property assessments require qualified professionals, trustworthy site data and independent validation.
